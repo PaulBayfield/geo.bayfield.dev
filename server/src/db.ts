@@ -242,6 +242,9 @@ const MIGRATIONS: string[] = [
   CREATE SEQUENCE custom_places_seq;
   CREATE TABLE features_custom PARTITION OF features FOR VALUES IN ('${CUSTOM_REGION}');
   `,
+  /* each device picks how long it stays signed in without activity */ `
+  ALTER TABLE sessions ADD COLUMN idle_days integer NOT NULL DEFAULT 30;
+  `,
 ];
 
 export async function migrate() {

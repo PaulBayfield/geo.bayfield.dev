@@ -7,6 +7,7 @@ import type { StringKey } from "../../lib/i18n";
 import { ConfirmDialog, useToast } from "../common";
 import { ExternalLink } from "../icons";
 import { PageHeader, Row, useSaveProfile } from "./common";
+import { SessionDuration } from "./SessionDuration";
 import { connectPrefs, disconnectPrefs, usePrefsStatus, activeCustomTheme, BASE_COLORS, PREFS_URL } from "../../lib/prefs";
 
 // --- Profile ---
@@ -178,6 +179,7 @@ export function SecurityPage() {
   return (
     <>
       <PageHeader title={t("security")} hint={t("securityHint", { name: sso })} />
+      <SessionDuration />
       <section>
         <h3>{t("sessions")}</h3>
         <div className="settings-list">

@@ -3,6 +3,8 @@
 #   docker run -p 8840:8840 --env-file server/.env geopol
 
 FROM node:24-alpine AS web
+# @paulbayfield/ui is installed from its GitHub tag.
+RUN apk add --no-cache git
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci

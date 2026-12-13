@@ -11,7 +11,7 @@
 import type { ExactQuery, FuzzyQuery, Hit, HousesQuery, ReverseParts, ReverseQuery } from "../node/queries.ts";
 
 /** Changes when a message changes shape: the core refuses a node speaking another version. */
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 /** TLS options both sides use: post-quantum key agreement and signatures only. */
 export const PQ_TLS = {
@@ -37,6 +37,11 @@ export interface HeldRegion {
   addresses: number;
   /** ISO codes, lowercase. */
   countries: string[];
+  /**
+   * Where its places are, roughly: [west, south, east, north] boxes (its states', else its country's),
+   * for the core to route bounding boxes and points. West > east crosses the antimeridian.
+   */
+  boxes: [number, number, number, number][];
 }
 
 export interface Hello {

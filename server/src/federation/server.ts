@@ -1,9 +1,11 @@
 // The core's side of the link: nodes connect here (FEDERATION_PORT), prove who they are with their
 // certificate (mutual TLS, ML-DSA-65), and say hello. A node seen for the first time is pending until an
-// admin approves it; active nodes become backends (backend.ts), asked alongside the core's own database.
+// admin approves it; active nodes are holders of the regions they report (routing.ts), asked about
+// those regions alongside the core's own database. Every minute the core asks connected nodes what they
+// hold again (a region imported or removed meanwhile).
 //
-// A node that is active but not connected, too slow, or failing makes the queries that go to it fail
-// with a 503 (docs/distributed.md). Routing only the queries that need a node to it comes next (step 3).
+// An active node that isn't connected, is too slow or fails: its regions go to another holder, or the
+// queries needing them get a 503 (docs/distributed.md).
 
 import { randomBytes } from "node:crypto";
 import tls from "node:tls";
@@ -12,11 +14,12 @@ import { sql } from "../db.ts";
 import { clearCache } from "../cache.ts";
 import { HttpError } from "../http.ts";
 import { loadCountries } from "../geocode.ts";
-import { setRemotes, type Backend } from "../backend.ts";
+import { NodeUnavailable, type Backend } from "../backend.ts";
+import { dropHolder, setHolder, type Holder } from "../routing.ts";
 import type { Hit, ReverseParts } from "../node/queries.ts";
 import { Link } from "./link.ts";
 import { checkPostQuantum, fingerprint, ownIdentity, pem } from "./pki.ts";
-import { HELLO_MS, PING_MS, PQ_TLS, PROTOCOL, type Hello, type NodeStatus, type Operation, type Operations } from "./protocol.ts";
+import { HELLO_MS, PING_MS, PQ_TLS, PROTOCOL, type HeldRegion, type Hello, type NodeStatus, type Operation, type Operations } from "./protocol.ts";
 
 /** The longest answer accepted from a node (thousands of results, with their names in every language). */
 const MAX_ANSWER = 64 * 1024 * 1024;
@@ -54,11 +57,29 @@ interface Connection {
 const connected = new Map<string, Connection>();
 /** Active nodes (connected or not), by id: their names. */
 let active = new Map<string, string>();
+/** Each node's recent answer time, in ms (a moving average). */
+const latency = new Map<string, number>();
 let coreFingerprint: string | null = null;
 
+const holder = (id: string, name: string): Holder => ({
+  id,
+  name,
+  backend: remote(id),
+  available: () => connected.get(id)?.status === "active",
+  latency: () => latency.get(id) ?? NODE_TIMEOUT_MS / 4,
+});
+
+/**
+ * The active nodes, from the database, as holders of their regions: what they said when they connected,
+ * or (not connected) what they last said. The others hold nothing.
+ */
 async function loadActive() {
-  const rows = await sql<{ id: string; name: string }[]>`SELECT id, name FROM nodes WHERE status = 'active' ORDER BY created_at`;
-  active = new Map(rows.map((r) => [r.id, r.name]));
+  const rows = await sql<{ id: string; name: string; regions: HeldRegion[] }[]>`
+    SELECT id, name, regions FROM nodes WHERE status = 'active' ORDER BY created_at`;
+  const next = new Map(rows.map((r) => [r.id, r.name]));
+  for (const id of active.keys()) if (!next.has(id)) dropHolder(id);
+  for (const r of rows) setHolder(holder(r.id, r.name), connected.get(r.id)?.hello.regions ?? r.regions);
+  active = next;
 }
 
 /** Country names a node knows and the core doesn't (labels). The core's own names win. */
@@ -76,7 +97,7 @@ async function adoptCountries(countries: Hello["countries"]) {
 
 const unavailable = (id: string, why: string) => {
   console.warn(`Node ${active.get(id) ?? id} (${id}): ${why}`);
-  return new HttpError(503, "A server holding part of the data isn't answering: try again shortly");
+  return new NodeUnavailable(why);
 };
 
 const isHits = (v: unknown): v is Hit[] => Array.isArray(v) && v.every((h) => h && typeof h === "object" && !Array.isArray(h));
@@ -85,8 +106,12 @@ function remote(id: string): Backend {
   async function ask<O extends Operation>(op: O, body: Operations[O][0]): Promise<Operations[O][1]> {
     const c = connected.get(id);
     if (!c || c.status !== "active") throw unavailable(id, "not connected");
+    const started = performance.now();
     try {
-      return await c.link.request<Operations[O][1]>(op, body, NODE_TIMEOUT_MS);
+      const answer = await c.link.request<Operations[O][1]>(op, body, NODE_TIMEOUT_MS);
+      const ms = performance.now() - started;
+      latency.set(id, (latency.get(id) ?? ms) * 0.8 + ms * 0.2);
+      return answer;
     } catch (e) {
       throw unavailable(id, e instanceof Error ? e.message : String(e));
     }
@@ -97,7 +122,6 @@ function remote(id: string): Backend {
     return v;
   };
   return {
-    id,
     exact: (q) => hits(ask("exact", q)),
     houses: (q) => hits(ask("houses", q)),
     fuzzy: (q) => hits(ask("fuzzy", q)),
@@ -126,6 +150,12 @@ function readHello(link: Link): Promise<Hello> {
 const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
 
+const isBox = (b: unknown): b is [number, number, number, number] =>
+  Array.isArray(b) &&
+  b.length === 4 &&
+  b.every((n) => typeof n === "number" && Number.isFinite(n)) &&
+  Math.abs(b[0]) <= 180 && Math.abs(b[2]) <= 180 && b[1] >= -90 && b[3] <= 90 && b[1] <= b[3];
+
 /** The parts of a hello the core keeps, checked (a node is someone else's program). */
 function cleanHello(h: Hello): Hello {
   const regions = Array.isArray(h.regions) ? h.regions.slice(0, 1000) : [];
@@ -146,6 +176,7 @@ function cleanHello(h: Hello): Hello {
         features: count(r.features),
         addresses: count(r.addresses),
         countries: Array.isArray(r.countries) ? r.countries.filter((c) => typeof c === "string").slice(0, 300).map((c) => c.slice(0, 3)) : [],
+        boxes: Array.isArray(r.boxes) ? r.boxes.filter(isBox).slice(0, 2000) : [],
       })),
     countries: Array.isArray(h.countries) ? h.countries.slice(0, 400) : [],
   };
@@ -208,6 +239,8 @@ async function accept(socket: tls.TLSSocket) {
   };
   link.send({ t: "welcome", status, id });
   if (status === "active") {
+    active.set(id, hello.name);
+    setHolder(holder(id, hello.name), hello.regions);
     console.log(`Node "${hello.name}" (${id}) connected: ${hello.regions.map((r) => r.id).join(", ") || "no regions"}`);
     await adoptCountries(hello.countries);
     clearCache();
@@ -220,7 +253,6 @@ export async function startFederation(): Promise<string> {
   const me = await ownIdentity(`GeoPol core ${new URL(PUBLIC_URL).host}`);
   coreFingerprint = me.fingerprint;
   await loadActive();
-  setRemotes(() => [...active.keys()].map(remote));
   const server = tls.createServer({ ...PQ_TLS, key: me.key, cert: pem(me.certificate), requestCert: true, rejectUnauthorized: false }, (socket) => {
     accept(socket).catch((e) => {
       console.warn("A node's connection failed:", e);
@@ -233,7 +265,31 @@ export async function startFederation(): Promise<string> {
   setInterval(() => {
     for (const c of connected.values()) c.link.send({ t: "ping" });
   }, PING_MS).unref();
+  setInterval(() => void refreshNodes(), 60_000).unref();
   return me.fingerprint;
+}
+
+/** Asks each connected active node what it holds now (it may have imported or removed a region). */
+async function refreshNodes() {
+  for (const [id, c] of connected) {
+    if (c.status !== "active") continue;
+    try {
+      const status = await c.link.request<Operations["status"][1]>("status", {}, 30_000);
+      const fresh = cleanHello({ ...c.hello, ...status });
+      if (connected.get(id) !== c) continue;
+      const changed = JSON.stringify(fresh.regions) !== JSON.stringify(c.hello.regions);
+      c.hello = fresh;
+      await sql`UPDATE nodes SET capacity = ${sql.json(fresh.capacity as never)}, regions = ${sql.json(fresh.regions as never)}, last_seen_at = now() WHERE id = ${id}`;
+      if (changed) {
+        console.log(`Node "${fresh.name}" (${id}) now holds: ${fresh.regions.map((r) => r.id).join(", ") || "no regions"}`);
+        setHolder(holder(id, fresh.name), fresh.regions);
+        await adoptCountries(fresh.countries);
+        clearCache();
+      }
+    } catch (e) {
+      console.warn(`Node ${id}: can't read what it holds (${e instanceof Error ? e.message : e})`);
+    }
+  }
 }
 
 // ---------- The dashboard's view ----------

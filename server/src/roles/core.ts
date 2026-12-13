@@ -21,11 +21,16 @@ import { loadSettings } from "../settings.ts";
 import { loadRestrictions } from "../places.ts";
 import { resumeJobs, startScheduler } from "../import/jobs.ts";
 import { startFederation } from "../federation/server.ts";
+import { refreshLocal } from "../routing.ts";
 
 await migrate();
 await loadSettings();
 await loadCountries();
 await loadRestrictions();
+// The regions this server's own database holds, for routing (read again after imports, and every
+// minute: `npm run import` adds regions from another process).
+await refreshLocal();
+setInterval(() => void refreshLocal().catch((e) => console.warn("Can't read this server's regions:", e)), 60_000);
 
 const indexPath = resolve(DIST_DIR, "index.html");
 const attr = (v: string) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");

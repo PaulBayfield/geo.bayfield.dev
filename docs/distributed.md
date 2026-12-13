@@ -1,7 +1,7 @@
 # Distributed GeoPol: a core and nodes
 
-**Status:** steps 1 and 2 are done (see Steps). The core asks every active node every query for now:
-routing only the queries that need a node to it is step 3.
+**Status:** steps 1 to 3 are done (see Steps): regions can be spread across your own servers,
+imported on each with `npm run import`. Imports sent by the core (step 4) and the rest are to come.
 
 One server can't always hold every region: the imported data and its indexes take a lot of disk, and
 answering takes CPU and memory. This plan spreads regions across several servers ("nodes") behind one
@@ -49,8 +49,9 @@ trust threshold, `near` is rounded to about 1 km.
 3. The node connects and waits; its log shows its own fingerprint. On the core it's pending:
    `GET /api/app/nodes` lists it, `PATCH /api/app/nodes/<id>` with `{"status": "active", "kind": "own"}`
    approves it (an admin's session; the page comes in step 5).
-4. From then on the core asks it every query. If it stops answering, queries get a 503 until it's back
-   (or suspended: `{"status": "suspended"}`).
+4. From then on the core asks it about its regions. If it stops answering, its regions go to another
+   holder, or queries needing them get a 503 until it's back (or suspended: `{"status": "suspended"}`,
+   and its regions aren't served). Regions imported on it later are picked up within a minute.
 
 ## Link between nodes and the core
 
@@ -90,27 +91,37 @@ certificates yet; the key exchange can be post-quantum if the proxy allows it) a
 ## Answering a request
 
 1. Access checks and the response cache, unchanged.
-2. **Routing**: `countries=`, `bbox=` or the reverse point, against each region's coverage outline,
-   give the regions needed (no filter: all of them). For each region, one holder:
-   1. eligible: connected, ready, trust score above the threshold;
-   2. the newest dump, as long as older holders are within the maximum age (a setting, e.g. 14 days;
-      beyond it a holder is only a fallback);
-   3. then the best trust score, then the lowest latency (or spread the load: a setting).
-   - A holder failing or timing out: retried once on the next eligible holder.
-   - A needed region with no holder left: **503** with `Retry-After` and the regions in the body.
-     Heartbeats tell the core a node is down before any request waits on it.
-3. `find.exact` on the chosen holders, in parallel; the results merged by score and deduplicated.
+2. **Routing** (`routing.ts`). Every holder reports, with each region, its countries and coverage
+   boxes (its states' extents, else its country's). `countries=` and `bbox=` keep the regions that
+   match; a reverse point keeps those whose boxes, widened by 0.1° and the radius, hold it; otherwise
+   every region. Custom places are always included (they can be anywhere). For each region, one holder:
+   1. eligible: active and connected (later: trust score above the threshold);
+   2. the newest dump; holders more than `maxAgeDays` older (Settings → nodes, 14 by default) only as a
+      fallback;
+   3. then the fastest (a moving average of its answer times; this server counts as 0), or in turns
+      (`spread`).
+   - The holders are chosen once per request, so every step of it asks the same servers.
+   - A holder failing or timing out (`NODE_TIMEOUT_MS`): its regions go to the next holder, once, and
+     it's asked last for 30 s; after 3 failures in a row it isn't asked at all for those 30 s, so
+     requests stop waiting for it to time out.
+   - A needed region with no holder left: **503** with `Retry-After: 30`, the regions named in the
+     body. A node that disconnects is known at once (its connection closes), without waiting.
+   - Each holder is asked only about its regions (`region IN (…)`, separate parameters, so PostgreSQL
+     skips the other partitions even with a generic plan): a server holding a region the core asked of
+     another server leaves it out.
+3. `exact` on the chosen holders, in parallel; the results merged by score and deduplicated.
    Scores are per row (importance, name match, prefix bonus, distance), and ties are broken by OSM id
    everywhere, so merging them gives the order a single server would. Only the long tail's limits
    (3,000 candidates, 300 ms of typo search) apply per server: split, a query sees more candidates.
-4. A house number in the query: `find.houses` only on the holders of the top five streets.
-5. Fewer than three results: `find.fuzzy` (decided on the merged results, as today).
+4. A house number in the query: `houses` only on the holders of the top five streets.
+5. Fewer than three results: `fuzzy` (decided on the merged results, as before).
 6. Blocklist, private places, formatting, cache: on the core.
 7. **Reverse**: the closest address and the closest street across holders; areas merged and sorted by
    layer, then by area (holders return `ST_Area`). Routing by point usually means one holder.
 
-Responses say which data answered: `X-GeoPol-Data: europe-france=2026-12-07`. `/v1/status` lists the
-holders of each region.
+Responses say which data answered: `X-GeoPol-Data: europe-belgium=2026-12-06, europe-malta=2026-12-06`
+(the regions in the answer, with the dump of the holder that answered; exposed to browsers by CORS).
+`/v1/status` lists every region served, with its freshest dump and how many servers hold it.
 
 ## Imports
 
@@ -163,9 +174,9 @@ Registration is open or by invite code only (a setting), and rate limited. The A
 - `nodes`: id, name, certificate and its fingerprint, kind (`own`, `public`), status (`pending`,
   `active`, `suspended`, `revoked`), contact, version, capacity and regions (as last reported),
   address, approval, last seen. *Done.*
-- `region_holders`: region, node, dump date, imported at, row counts, status (`importing`, `ready`,
-  `failed`). Replaces "the region is imported" on `regions`.
-- `region_coverage`: a simplified outline per region, for routing.
+- Holders: in memory (`routing.ts`), from this server's `regions` and each active node's last report
+  (`nodes.regions`), with each region's countries and coverage boxes. *Done.* A `region_holders` table
+  may come with step 4, for imports in progress.
 - `region_probes`: the probe places per region.
 - `node_scores`: the daily history of each part of the score.
 - `jobs`: gains `node_id`.
@@ -189,9 +200,19 @@ Each step ships on its own; steps 1–4 already split regions across your own se
    Checked with a core holding Belgium and a node holding Malta and Andorra, against one database
    holding all three: 212 of the 215 reference answers identical, scores included; the 3 others are
    better, because the long tail's limits (3,000 candidates, 300 ms of typo search) now apply per
-   server. Until step 3, every active node is asked every query.
-3. **Routing on the core.** `nodes`, `region_holders`, coverage, choosing a holder, fan-out, retry,
-   503, "not served" for suspended nodes, `X-GeoPol-Data`.
+   server.
+3. **Routing on the core.** *Done.* `routing.ts`: holders (this server and each active node, with what
+   it last reported; nodes are asked again every minute, this server re-reads its own after imports
+   and every minute), coverage boxes, choosing a holder per region, retry, giving up on a failing
+   holder for 30 s, 503 only for the regions a request needs, `X-GeoPol-Data`, `/v1/status` from the
+   holders. Holders live in memory, rebuilt from `regions` and `nodes.regions`, rather than in a
+   `region_holders` table (step 4 may add one, for imports in progress). Checked: the core alone
+   answers the 215 reference queries exactly as step 2 did; core + node exactly as step 2's split did;
+   with the node down, `countries=be`, a box around Brussels and reverse in Brussels still answer
+   while anything needing Malta or Andorra gets a 503 naming them; Malta on both servers, the core's
+   copy 30 days older: the node's answers, and when the node's database freezes, the first request
+   waits for the timeout (2 s) and is answered by the core's copy, the next ones at once (48 ms);
+   30 s after the node recovers it's asked again.
 4. **Imports on nodes.** Jobs per (region, node), progress over the link, one holder updated at a time,
    adding and removing holders.
 5. **Registration.** Pending, approve, revoke; invite codes or open registration; the Nodes page.

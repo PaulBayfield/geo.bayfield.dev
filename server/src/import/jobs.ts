@@ -5,6 +5,7 @@
 import { clearCache } from "../cache.ts";
 import { sql } from "../db.ts";
 import { loadCountries } from "../geocode.ts";
+import { refreshLocal } from "../routing.ts";
 import { HttpError } from "../http.ts";
 import { settings } from "../settings.ts";
 import { catalog } from "./catalog.ts";
@@ -62,6 +63,7 @@ export async function remove(regionId: string) {
   if (busy) throw new HttpError(409, "This region is being imported: cancel the import first");
   await sql`UPDATE jobs SET status = 'cancelled', finished_at = now() WHERE region = ${regionId} AND status = 'queued'`;
   await removeRegion(regionId);
+  await refreshLocal();
   clearCache();
 }
 
@@ -105,6 +107,7 @@ async function run(job: Job) {
     });
     await sql`UPDATE jobs SET status = 'done', progress = ${sql.json(result as never)}, finished_at = now() WHERE id = ${job.id}`;
     await loadCountries();
+    await refreshLocal();
     clearCache();
     console.log(`Imported ${job.name}: ${result.features} features, ${result.addresses} addresses`);
   } catch (e) {

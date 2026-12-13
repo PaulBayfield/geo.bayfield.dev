@@ -52,8 +52,16 @@ export interface Hit {
 
 export type Ranking = Settings["ranking"];
 
+/**
+ * The regions a query is about. A server can hold a region without being the one the core picked
+ * to answer for it this time (another server holds a fresher copy): it then leaves it out.
+ */
+export interface Regions {
+  regions: string[];
+}
+
 /** Where to look. */
-export interface Scope {
+export interface Scope extends Regions {
   /** Only these layers (house, street, city…): the request's, or the default ones. */
   layers: string[];
   /** Only these countries (ISO codes, lowercase). */
@@ -81,7 +89,7 @@ export interface ExactQuery extends Scope {
 }
 
 /** A house number on streets found before ("rue de la loi 16"). */
-export interface HousesQuery {
+export interface HousesQuery extends Regions {
   /** In the order they ranked. */
   streets: { name: string; city: string | null }[];
   housenumber: string;
@@ -96,7 +104,7 @@ export interface FuzzyQuery extends Scope {
   ranking: Ranking;
 }
 
-export interface ReverseQuery {
+export interface ReverseQuery extends Regions {
   lat: number;
   lon: number;
   /** Metres. */
@@ -131,7 +139,7 @@ const ADDRESS_FIELDS = sql`
 const TAIL_CANDIDATES = 3000;
 
 function filterSql(s: Scope) {
-  let out = sql`AND layer = ANY(${s.layers})`;
+  let out = sql`AND region IN ${sql(s.regions)} AND layer = ANY(${s.layers})`;
   if (s.countries?.length) out = sql`${out} AND country_code = ANY(${s.countries})`;
   if (s.bbox) out = sql`${out} AND centroid && ST_MakeEnvelope(${s.bbox[0]}, ${s.bbox[1]}, ${s.bbox[2]}, ${s.bbox[3]}, 4326)`;
   for (const tag of s.tags ?? []) {
@@ -153,6 +161,7 @@ function nearBonus(r: Ranking, near?: { lat: number; lon: number }) {
  * score order (not merged: the core sorts every node's rows together).
  */
 export async function exact(q: ExactQuery): Promise<Hit[]> {
+  if (!q.regions.length) return [];
   const { tsquery, inName, phrase, limit, ranking: r, short, near } = q;
   const filters = filterSql(q);
   // Scoring in two stages, so the costly part only runs on a few rows:
@@ -199,12 +208,13 @@ export async function exact(q: ExactQuery): Promise<Hit[]> {
 
 /** The house number on the streets given, in the order the streets ranked (`streetRank`). */
 export async function houses(q: HousesQuery): Promise<Hit[]> {
+  if (!q.regions.length) return [];
   return sql<Hit[]>`
     SELECT ${ADDRESS_FIELDS}, 2 AS score, s.rank::int AS street_rank
     FROM addresses a
     JOIN unnest(${q.streets.map((s) => s.name)}::text[], ${q.streets.map((s) => s.city ?? "")}::text[]) WITH ORDINALITY AS s(name, city, rank)
       ON geo_norm(a.street) = geo_norm(s.name) AND a.city IS NOT DISTINCT FROM nullif(s.city, '')
-    WHERE a.housenumber ILIKE ${q.housenumber + "%"}
+    WHERE a.region IN ${sql(q.regions)} AND a.housenumber ILIKE ${q.housenumber + "%"}
     ORDER BY s.rank, length(a.housenumber), a.housenumber, a.osm_id, a.osm_type
     LIMIT ${q.limit}`;
 }
@@ -215,6 +225,7 @@ export async function houses(q: HousesQuery): Promise<Hit[]> {
  * better than a slow answer.
  */
 export async function fuzzy(q: FuzzyQuery): Promise<Hit[]> {
+  if (!q.regions.length) return [];
   const { phrase, limit, ranking: r } = q;
   const filters = filterSql(q);
   // Spelling: the whole name (similarity) and its best-matching words (word_similarity) together, so
@@ -247,7 +258,8 @@ export async function fuzzy(q: FuzzyQuery): Promise<Hit[]> {
  * is in, from the smallest (district) to the country.
  */
 export async function reverse(q: ReverseQuery): Promise<ReverseParts> {
-  const { radius, layers } = q;
+  if (!q.regions.length) return { houses: [], pois: [], streets: [], areas: [] };
+  const { radius, layers, regions } = q;
   const pt = sql`ST_SetSRID(ST_MakePoint(${q.lon}, ${q.lat}), 4326)`;
   const want = (l: string) => layers.includes(l);
   const areaLayers = layers.filter((l) => CONTAINING_LAYERS.includes(l));
@@ -256,28 +268,29 @@ export async function reverse(q: ReverseQuery): Promise<ReverseParts> {
       ? sql<Hit[]>`
       SELECT * FROM (
         SELECT ${ADDRESS_FIELDS}, ST_Distance(a.centroid::geography, ${pt}::geography) AS distance
-        FROM addresses a ORDER BY a.centroid <-> ${pt} LIMIT 5
+        FROM addresses a WHERE a.region IN ${sql(regions)} ORDER BY a.centroid <-> ${pt} LIMIT 5
       ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     want("house")
       ? sql<Hit[]>`
       SELECT * FROM (
         SELECT ${FEATURE_FIELDS}, ST_Distance(centroid::geography, ${pt}::geography) AS distance
-        FROM features WHERE layer = 'house' AND (housenumber IS NOT NULL OR region = ${CUSTOM_REGION}) ORDER BY centroid <-> ${pt} LIMIT 5
+        FROM features WHERE region IN ${sql(regions)} AND layer = 'house' AND (housenumber IS NOT NULL OR region = ${CUSTOM_REGION})
+        ORDER BY centroid <-> ${pt} LIMIT 5
       ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     want("street")
       ? sql<Hit[]>`
       SELECT * FROM (
         SELECT ${FEATURE_FIELDS}, ST_Distance(geom::geography, ${pt}::geography) AS distance
-        FROM features WHERE layer = 'street' AND geom IS NOT NULL ORDER BY geom <-> ${pt} LIMIT 10
+        FROM features WHERE region IN ${sql(regions)} AND layer = 'street' AND geom IS NOT NULL ORDER BY geom <-> ${pt} LIMIT 10
       ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     areaLayers.length
       ? sql<Hit[]>`
       SELECT ${FEATURE_FIELDS}, 0 AS distance, ST_Area(geom) AS area
       FROM features
-      WHERE layer = ANY(${areaLayers}) AND geom && ${pt} AND ST_Intersects(geom, ${pt})
+      WHERE region IN ${sql(regions)} AND layer = ANY(${areaLayers}) AND geom && ${pt} AND ST_Intersects(geom, ${pt})
       ORDER BY array_position(ARRAY['locality', 'district', 'city', 'county', 'state', 'country'], layer), ST_Area(geom), features.osm_id, features.osm_type`
       : Promise.resolve([] as Hit[]),
   ]);

@@ -8,10 +8,10 @@
 // on the best streets found. Too few results: a trigram search catches typos ("bruxels"). Each step is
 // decided on every node's answers together, so several nodes answer as one database would.
 
-import { sql } from "./db.ts";
+import { CUSTOM_REGION, sql } from "./db.ts";
 import { normWord, settings, type Format, type Settings } from "./settings.ts";
 import { allowedKeys } from "./places.ts";
-import { backends } from "./backend.ts";
+import { Route, regionsAt, regionsFor } from "./routing.ts";
 import { CONTAINING_LAYERS, type Hit, type Scope } from "./node/queries.ts";
 
 export type { Hit } from "./node/queries.ts";
@@ -21,6 +21,19 @@ export type { Hit } from "./node/queries.ts";
  * dashboard's playground, which sees everything).
  */
 export type Viewer = string | null | "all";
+
+/**
+ * Filled in by find and reverse when given: the regions in the answer, and the dump date of the
+ * server that answered for each (the X-GeoPol-Data header; custom places have none).
+ */
+export interface Trace {
+  data?: Map<string, string | null>;
+}
+
+function traced(hits: Hit[], route: Route, trace?: Trace) {
+  if (trace) trace.data = new Map(hits.filter((h) => h.region !== CUSTOM_REGION).map((h) => [h.region, route.dumpDate(h.region)]));
+  return hits;
+}
 
 export interface Filters {
   limit?: number;
@@ -36,6 +49,7 @@ export interface Filters {
   tags?: string[];
   /** Who's asking (private places); without it, only what any caller may see. */
   viewer?: Viewer;
+  trace?: Trace;
 }
 
 /** Lowercase, accents off, split into words (letters and digits only, so they're safe in a tsquery). */
@@ -181,14 +195,15 @@ export async function find(q: string, f: Filters, prefix: boolean): Promise<Hit[
   };
   const ranking = settings().ranking;
   const layers = f.layers?.length ? f.layers : settings().results.layers;
-  const scope: Scope = { layers, countries: f.countries, bbox: f.bbox, tags: f.tags, near: f.near };
+  const scope: Omit<Scope, "regions"> = { layers, countries: f.countries, bbox: f.bbox, tags: f.tags, near: f.near };
   const phrase = text.join(" ");
-  const nodes = backends();
+  // The regions this can be in, and a server for each.
+  const route = new Route(regionsFor(f));
 
-  const exact = await Promise.all(
-    nodes.map((n) =>
+  const exact = await route.ask((n, regions) =>
       n.exact({
         ...scope,
+        regions,
         tsquery: text.map((w, i) => term(w, i)).join(" & "),
         inName: text.map((w, i) => term(w, i, "A")).join(" & "),
         phrase,
@@ -197,7 +212,6 @@ export async function find(q: string, f: Filters, prefix: boolean): Promise<Hit[
         limit,
         ranking,
       }),
-    ),
   );
   let hits = dedupe(exact.flat().sort(byScore));
 
@@ -205,8 +219,10 @@ export async function find(q: string, f: Filters, prefix: boolean): Promise<Hit[
   if (numbers.length && layers.includes("house")) {
     const streets = hits.filter((h) => h.layer === "street").slice(0, 5);
     if (streets.length) {
+      // Asked of the servers holding those streets only.
       const query = { streets: streets.map((s) => ({ name: s.name!, city: s.city })), housenumber: numbers[0], limit };
-      const houses = merge(await Promise.all(nodes.map((n) => n.houses(query))), byStreet, limit);
+      const lists = await route.ask((n, regions) => n.houses({ ...query, regions }), streets.map((s) => s.region));
+      const houses = merge(lists, byStreet, limit);
       hits = [...houses, ...hits];
     }
   }
@@ -214,7 +230,7 @@ export async function find(q: string, f: Filters, prefix: boolean): Promise<Hit[
   // Typos: nothing (or little) matched word for word. The important places first; the long tail only
   // when none of them is close.
   if (hits.length < Math.min(3, limit)) {
-    const fuzzy = (tier: "top" | "tail") => Promise.all(nodes.map((n) => n.fuzzy({ ...scope, phrase, tier, limit, ranking })));
+    const fuzzy = (tier: "top" | "tail") => route.ask((n, regions) => n.fuzzy({ ...scope, regions, phrase, tier, limit, ranking }));
     const top = merge(await fuzzy("top"), byScore, limit);
     // A close match among the important places is enough ("marsielle" → Marseille); otherwise look further
     // ("atomiun" → the Atomium, a landmark but not among the most important places).
@@ -224,7 +240,7 @@ export async function find(q: string, f: Filters, prefix: boolean): Promise<Hit[
       hits = dedupe([...hits, ...[...top, ...tail].sort(byScore)]);
     } else hits = dedupe([...hits, ...top]);
   }
-  return hits.filter((h) => allowed(h, f.viewer)).slice(0, wanted);
+  return traced(hits.filter((h) => allowed(h, f.viewer)).slice(0, wanted), route, f.trace);
 }
 
 // ---------- Reverse ----------
@@ -235,6 +251,7 @@ export interface ReverseOptions {
   limit?: number;
   layers?: string[];
   viewer?: Viewer;
+  trace?: Trace;
 }
 
 /**
@@ -244,7 +261,9 @@ export interface ReverseOptions {
 export async function reverse(lat: number, lon: number, o: ReverseOptions = {}): Promise<Hit[]> {
   const radius = o.radius ?? settings().results.reverseRadius;
   const layers = o.layers?.length ? o.layers : settings().results.layers;
-  const parts = await Promise.all(backends().map((n) => n.reverse({ lat, lon, radius, layers })));
+  // The regions around the point, and a server for each.
+  const route = new Route(regionsAt(lat, lon, radius));
+  const parts = await route.ask((n, regions) => n.reverse({ lat, lon, radius, layers, regions }));
   // The closer of an address and a named place with a number (a shop at that address), or a custom place.
   const ok = (h: Hit) => allowed(h, o.viewer);
   const house = parts
@@ -261,7 +280,7 @@ export async function reverse(lat: number, lon: number, o: ReverseOptions = {}):
     parts.map((p) => p.areas),
     byArea,
   );
-  return [...house, ...streets.filter(ok), ...areas.filter(ok)].slice(0, o.limit ?? 10);
+  return traced([...house, ...streets.filter(ok), ...areas.filter(ok)].slice(0, o.limit ?? 10), route, o.trace);
 }
 
 // ---------- Output ----------

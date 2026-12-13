@@ -46,6 +46,8 @@ const { loadCountries, find, reverse } = await import("../src/geocode.ts");
 await loadSettings();
 await loadRestrictions();
 await loadCountries();
+const { refreshLocal } = await import("../src/routing.ts");
+await refreshLocal();
 if (process.env.FEDERATION_PORT) {
   const { startFederation, activeConnections } = await import("../src/federation/server.ts");
   console.log(`Accepting nodes; CORE_FINGERPRINT=${await startFederation()}`);

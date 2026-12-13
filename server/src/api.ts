@@ -36,6 +36,7 @@ import { cancel, enqueue, liveProgress, remove } from "./import/jobs.ts";
 import { regionSizes } from "./import/run.ts";
 import { cacheStats, resetCache } from "./cache.ts";
 import { places } from "./places.ts";
+import { nodesApi } from "./federation/routes.ts";
 
 export const api = new Hono<AppEnv>();
 
@@ -282,6 +283,7 @@ api.patch("/settings/:section", admin, async (c) =>
 // ---------- Custom places, the response cache ----------
 
 api.route("/places", places);
+api.route("/nodes", nodesApi);
 
 api.get("/cache", (c) => c.json(cacheStats()));
 

@@ -1,7 +1,7 @@
 // Where the core sends a query: the nodes holding the regions it needs (docs/distributed.md).
 //
-// For now there is one, the local database, which holds every region; it goes through the same
-// interface the remote nodes will, so the core's merging is already what it will be with several.
+// The core's own database is one; each active node is another (federation/server.ts). All go through
+// the same interface, so the core merges their answers the same way, whoever holds what.
 
 import * as node from "./node/queries.ts";
 import type { ExactQuery, FuzzyQuery, Hit, HousesQuery, ReverseParts, ReverseQuery } from "./node/queries.ts";
@@ -24,7 +24,14 @@ export const local: Backend = {
   reverse: node.reverse,
 };
 
-/** The backends a query goes to. */
+/** The active nodes (federation/server.ts sets this when the core accepts nodes). */
+let remotes: () => Backend[] = () => [];
+
+export function setRemotes(list: () => Backend[]) {
+  remotes = list;
+}
+
+/** The backends a query goes to: this server's database, and every active node. */
 export function backends(): Backend[] {
-  return [local];
+  return [local, ...remotes()];
 }

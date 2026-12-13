@@ -5,14 +5,21 @@
 //   npm run reference -- record after.json      (on the new code, same database)
 //   npm run reference -- compare before.json after.json
 //
-// The queries are about Belgium (the region the benchmarks use, docs/spike.md), plus a few that match
+// With FEDERATION_PORT set, it's a core that accepts nodes too, and waits for N active ones to be
+// connected before asking anything: `record split.json --nodes 1` (docs/distributed.md).
+//
+// The queries are mostly about Belgium (the region the benchmarks use, docs/spike.md), some about Malta
+// and Andorra (tiny regions, for answers merged from several servers), and a few that match
 // anywhere; on other regions most simply find nothing, which still compares.
 
 import { readFileSync, writeFileSync } from "node:fs";
 
 type Answer = { query: string; hits: unknown[] } | { query: string; error: string };
 
-const [mode, ...files] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const nodesAt = args.indexOf("--nodes");
+const waitFor = nodesAt >= 0 ? Number(args.splice(nodesAt, 2)[1]) : 0;
+const [mode, ...files] = args;
 
 if (mode === "compare" && files.length === 2) {
   const [a, b] = files.map((f) => JSON.parse(readFileSync(f, "utf8")) as Answer[]);
@@ -28,7 +35,7 @@ if (mode === "compare" && files.length === 2) {
 }
 
 if (mode !== "record" || files.length !== 1) {
-  console.error("Usage: npm run reference -- record <out.json> | compare <before.json> <after.json>");
+  console.error("Usage: npm run reference -- record <out.json> [--nodes N] | compare <before.json> <after.json>");
   process.exit(1);
 }
 
@@ -39,6 +46,16 @@ const { loadCountries, find, reverse } = await import("../src/geocode.ts");
 await loadSettings();
 await loadRestrictions();
 await loadCountries();
+if (process.env.FEDERATION_PORT) {
+  const { startFederation, activeConnections } = await import("../src/federation/server.ts");
+  console.log(`Accepting nodes; CORE_FINGERPRINT=${await startFederation()}`);
+  const until = Date.now() + 120_000;
+  while (activeConnections() < waitFor) {
+    if (Date.now() > until) throw new Error(`Only ${activeConnections()} of ${waitFor} nodes connected within 2 minutes`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  console.log(`${activeConnections()} active nodes connected`);
+}
 
 const brussels = { lat: 50.8467, lon: 4.3525 };
 const texts = [
@@ -48,6 +65,9 @@ const texts = [
   "atomium", "atomiun", "bruxels", "marsielle", "manneken pis", "gare du midi", "gare centrale", "zuidstation",
   "universite libre", "rue", "restaurant", "pharmacie", "ixelles", "uccle", "namur", "brugge", "bruges",
   "oostende", "a", "ab", "zz", "xqzv", "paris", "berlin", "rue neuve", "place flagey", "flagey",
+  // Malta and Andorra: small regions, handy to test answers merged from several servers.
+  "valletta", "valetta", "sliema", "triq il merkanti", "triq il merkanti 12", "mdina", "andorra", "andorra la vella",
+  "escaldes", "avinguda meritxell 20", "hotel", "church", "pizza", "st julians", "saint julian",
 ];
 const queries: [string, () => Promise<unknown[]>][] = [];
 for (const t of texts) {
@@ -77,6 +97,8 @@ const points: [string, number, number][] = [
   ["North Sea", 51.6000, 2.5000],
   ["Paris", 48.8566, 2.3522],
   ["Atlantic", 0, -30],
+  ["Valletta", 35.8989, 14.5146],
+  ["Andorra la Vella", 42.5063, 1.5218],
 ];
 for (const [name, lat, lon] of points) {
   queries.push([`reverse ${name}`, () => reverse(lat, lon)]);
@@ -86,10 +108,11 @@ for (const [name, lat, lon] of points) {
   queries.push([`reverse ${name} as the playground`, () => reverse(lat, lon, { viewer: "all" })]);
 }
 
-// Only what the API shows, plus the score and distance (the order's reasons).
+// Only what the API shows (not the row id: each database numbers its rows), plus the score and
+// distance (the order's reasons).
 const pick = (h: Record<string, unknown>) => {
-  const { id, layer, name, housenumber, street, city, countryCode, region, osmType, osmId, lat, lon, score, distance } = h;
-  return { id, layer, name, housenumber, street, city, countryCode, region, osmType, osmId, lat, lon, score, distance };
+  const { layer, name, housenumber, street, city, countryCode, region, osmType, osmId, lat, lon, score, distance } = h;
+  return { layer, name, housenumber, street, city, countryCode, region, osmType, osmId, lat, lon, score, distance };
 };
 
 const answers: Answer[] = [];
@@ -105,3 +128,4 @@ writeFileSync(files[0], JSON.stringify(answers, null, 1));
 const found = answers.filter((a) => "hits" in a && a.hits.length).length;
 console.log(`${answers.length} queries (${found} with results) in ${((Date.now() - started) / 1000).toFixed(1)} s → ${files[0]}`);
 await sql.end();
+process.exit(0);

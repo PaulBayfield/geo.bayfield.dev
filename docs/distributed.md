@@ -1,8 +1,7 @@
 # Distributed GeoPol: a core and nodes
 
-**Status: plan.** Step 1 is done: the SQL a node runs is in `server/src/node/queries.ts`, the core's
-merging in `server/src/geocode.ts`, and `server/src/backend.ts` has the one backend there is so far
-(the local database). Nothing else below exists yet.
+**Status:** steps 1 and 2 are done (see Steps). The core asks every active node every query for now:
+routing only the queries that need a node to it is step 3.
 
 One server can't always hold every region: the imported data and its indexes take a lot of disk, and
 answering takes CPU and memory. This plan spreads regions across several servers ("nodes") behind one
@@ -40,25 +39,48 @@ What stays on the core and never reaches a node: API keys and their ids, client 
 sessions, the blocklist, custom places (and which keys see private ones). For a node below the
 trust threshold, `near` is rounded to about 1 km.
 
+## Running a node (today)
+
+1. On the core, set `FEDERATION_PORT=8841` and open that port (TCP, TLS passed through). Its log
+   shows `CORE_FINGERPRINT=sha384:…`.
+2. On the node's server: PostGIS and the image with `GEOPOL_ROLE=node`, `DATABASE_URL`,
+   `CORE_ADDRESS=<core host>:8841`, `CORE_FINGERPRINT=<from the core>`, `NODE_NAME`, `NODE_CONTACT`.
+   Import its regions with `npm run import` (imports sent by the core are step 4).
+3. The node connects and waits; its log shows its own fingerprint. On the core it's pending:
+   `GET /api/app/nodes` lists it, `PATCH /api/app/nodes/<id>` with `{"status": "active", "kind": "own"}`
+   approves it (an admin's session; the page comes in step 5).
+4. From then on the core asks it every query. If it stops answering, queries get a 503 until it's back
+   (or suspended: `{"status": "suspended"}`).
+
 ## Link between nodes and the core
 
 The node connects to the core (outbound), so it can sit behind NAT and opens no port.
 
-- **Transport**: a WebSocket over TLS 1.3, on a dedicated core port (e.g. 8841), reached directly or
-  through a TLS-passthrough proxy (a TLS-terminating proxy would replace the algorithms below).
-  - Key exchange: **ML-KEM-768 only** (`ecdhCurve: "MLKEM768"`, `minVersion: "TLSv1.3"`).
-  - Core identity: an **ML-DSA-65** certificate of its own; nodes pin its SHA-384 fingerprint, given
-    in the invite code.
-  - Node identity: an **ML-DSA-65** key pair made on first start, presented as a client certificate
-    (mutual TLS); the core pins its fingerprint when the node is approved.
-  - Checked: Node 24.14 / OpenSSL 3.5 negotiates this (ML-DSA-65 certificate, MLKEM768 as the only
-    group). Both roles refuse to start without ML-DSA and ML-KEM support.
-- **Messages**: JSON, request/response with ids (many in flight on one connection).
-  - core → node: `find.exact`, `find.houses`, `find.fuzzy`, `reverse`, `import`, `cancel`, `remove`,
-    `stats`. A query carries everything it needs (the words already turned into tsqueries with their
-    synonyms, the layers, the ranking weights), so nodes keep no settings: nothing to sync.
-  - node → core: `hello` (protocol and app version, capacity: disk, CPU, RAM; regions held with dump
-    date and row counts; their countries), `progress`, `heartbeat` (every 10 s).
+- **Transport**: TLS 1.3 on a dedicated core port (`FEDERATION_PORT`, e.g. 8841), reached directly or
+  through a proxy passing TLS through untouched (one that terminates TLS would replace the algorithms
+  below). One JSON message per line; no WebSocket, it would add nothing over TLS here.
+  - Key exchange: **ML-KEM-768 only** (`ecdhCurve: "MLKEM768"`).
+  - Signatures: **ML-DSA-65 only** (`sigalgs: "mldsa65"`), on both certificates.
+  - Core identity: an ML-DSA-65 key pair and a self-signed certificate (`federation/pki.ts` writes the
+    X.509 itself: Node can sign with ML-DSA but not make certificates), kept in the `identity` table.
+    Nodes pin its SHA-384 fingerprint (`CORE_FINGERPRINT`; later, in the invite code) and refuse
+    anything else.
+  - Node identity: the same, made on first start, presented as a client certificate (mutual TLS); the
+    core knows a node by its certificate's fingerprint.
+  - Checked: Node 24.14 / OpenSSL 3.5 here and the production image (Node 24.24, OpenSSL 3.5.10);
+    `openssl s_client` reports `Negotiated TLS1.3 group: MLKEM768`, `Peer signature type: mldsa65`;
+    a client offering only X25519, or accepting only ECDSA/RSA signatures, fails the handshake. Both
+    roles refuse to start without ML-DSA support.
+- **Messages** (`federation/protocol.ts`): request/response with ids, many in flight on one connection.
+  - node → core: `hello` first (protocol and app version, name, contact; CPUs, memory, database size;
+    regions held with dump date, row counts and countries; country names).
+  - core → node: `welcome` (pending, active or suspended) or `refused`; `req` for `exact`, `houses`,
+    `fuzzy`, `reverse`, `status` (later `import`, `cancel`, `remove`); `ping` every 10 s, answered
+    `pong`. Either side hearing nothing for 35 s drops the connection; the node reconnects, waiting
+    longer each time (1 s to 10 s, so a core restart costs seconds of 503s, not minutes; 10 min after
+    a refusal or a wrong fingerprint).
+  - A query carries everything it needs (the words already turned into tsqueries with their synonyms,
+    the layers, the ranking weights), so nodes keep no settings: nothing to sync.
 - Incompatible protocol versions are refused at `hello`.
 
 Still classical, outside this plan: the public HTTPS certificate (public CAs don't issue ML-DSA
@@ -78,8 +100,9 @@ certificates yet; the key exchange can be post-quantum if the proxy allows it) a
    - A needed region with no holder left: **503** with `Retry-After` and the regions in the body.
      Heartbeats tell the core a node is down before any request waits on it.
 3. `find.exact` on the chosen holders, in parallel; the results merged by score and deduplicated.
-   Scores are per row (importance, name match, prefix bonus, distance), so merging them gives the
-   order a single server would.
+   Scores are per row (importance, name match, prefix bonus, distance), and ties are broken by OSM id
+   everywhere, so merging them gives the order a single server would. Only the long tail's limits
+   (3,000 candidates, 300 ms of typo search) apply per server: split, a query sees more candidates.
 4. A house number in the query: `find.houses` only on the holders of the top five streets.
 5. Fewer than three results: `find.fuzzy` (decided on the merged results, as today).
 6. Blocklist, private places, formatting, cache: on the core.
@@ -125,8 +148,8 @@ probation gets small regions). The dashboard shows each node's score, its parts 
 
 ## Public nodes
 
-1. The operator runs the image with `GEOPOL_ROLE=node`, `CORE_URL`, a name, a contact, and an invite
-   code if the core requires one (it carries the core's certificate fingerprint).
+1. The operator runs the image with `GEOPOL_ROLE=node`, `CORE_ADDRESS`, `CORE_FINGERPRINT`, a name and a
+   contact, and an invite code if the core requires one (it will carry the core's fingerprint).
 2. The node connects; the core shows it as **pending** with its capacity and the regions it offers.
 3. An admin approves it, picks its regions and whether it's `own` or `public`; or refuses it.
 4. Revoking a node is immediate; its regions fall back to their other holders.
@@ -136,8 +159,10 @@ Registration is open or by invite code only (a setting), and rate limited. The A
 
 ## Data model (core)
 
-- `nodes`: id, name, certificate fingerprint, kind (`local`, `own`, `public`), status (`pending`,
-  `active`, `suspended`, `revoked`), contact, capacity, last seen, versions.
+- `identity` (every server): its ML-DSA-65 key and certificate. *Done.*
+- `nodes`: id, name, certificate and its fingerprint, kind (`own`, `public`), status (`pending`,
+  `active`, `suspended`, `revoked`), contact, version, capacity and regions (as last reported),
+  address, approval, last seen. *Done.*
 - `region_holders`: region, node, dump date, imported at, row counts, status (`importing`, `ready`,
   `failed`). Replaces "the region is imported" on `regions`.
 - `region_coverage`: a simplified outline per region, for routing.
@@ -151,12 +176,20 @@ Registration is open or by invite code only (a setting), and rate limited. The A
 
 Each step ships on its own; steps 1–4 already split regions across your own servers.
 
-1. **Refactor, no behaviour change.** Split `find()` into `exact`, `houses` and `fuzzy`, and
-   `reverse()` into its parts; a `Backend` interface with a `LocalBackend`; merging, deduplication and
-   the blocklist/private filter in a core layer. A script records answers to reference queries, to
-   compare before and after.
-2. **Protocol and node role.** `GEOPOL_ROLE`, the WebSocket link (`@hono/node-ws`), ML-KEM-768 + ML-DSA-65
-   mutual TLS, `hello` and heartbeats, `RemoteBackend`.
+1. **Refactor, no behaviour change.** *Done.* The SQL a node runs is in `node/queries.ts` and takes
+   everything a query needs; `geocode.ts` decides each step on every backend's answers together,
+   merges and filters them; `backend.ts` lists the backends. `npm run reference` records the answers
+   to 215 reference queries and compares two recordings: identical before and after.
+2. **Protocol and node role.** *Done.* `GEOPOL_ROLE` (`roles/core.ts`, `roles/node.ts`); the link
+   (`federation/`): ML-KEM-768 + ML-DSA-65 mutual TLS with pinned fingerprints, `hello`, `welcome`,
+   pings, reconnection; the core's `nodes` table (new nodes pending), the remote backend (a node that
+   doesn't answer within `NODE_TIMEOUT_MS`: 503 with `Retry-After`), and `/api/app/nodes` to list,
+   approve, suspend, revoke or forget nodes (no page yet: step 5). Ties are broken by OSM id
+   everywhere, so equal scores come out in the same order whichever server holds the places.
+   Checked with a core holding Belgium and a node holding Malta and Andorra, against one database
+   holding all three: 212 of the 215 reference answers identical, scores included; the 3 others are
+   better, because the long tail's limits (3,000 candidates, 300 ms of typo search) now apply per
+   server. Until step 3, every active node is asked every query.
 3. **Routing on the core.** `nodes`, `region_holders`, coverage, choosing a holder, fan-out, retry,
    503, "not served" for suspended nodes, `X-GeoPol-Data`.
 4. **Imports on nodes.** Jobs per (region, node), progress over the link, one holder updated at a time,

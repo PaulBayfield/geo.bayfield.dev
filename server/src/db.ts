@@ -251,6 +251,38 @@ const MIGRATIONS: string[] = [
   ALTER TABLE api_usage ADD COLUMN rejected integer NOT NULL DEFAULT 0;
   UPDATE api_usage SET rejected = errors, errors = 0;
   `,
+  /* several servers (docs/distributed.md): each server's own identity for the link between them, and on
+     the core, the nodes that connected */ `
+  -- This server's ML-DSA-65 key (PKCS #8, PEM) and self-signed certificate (DER): one row, made on first use.
+  CREATE TABLE identity (
+    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    private_key text NOT NULL,
+    certificate bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+
+  -- Nodes, known by their certificate's fingerprint. A node that connects for the first time is pending;
+  -- only active ones answer queries. A revoked one stays, so its key can't ask again.
+  CREATE TABLE nodes (
+    id text PRIMARY KEY,
+    name text NOT NULL,
+    fingerprint text NOT NULL UNIQUE,
+    certificate bytea NOT NULL,
+    kind text NOT NULL DEFAULT 'public' CHECK (kind IN ('own', 'public')),
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'suspended', 'revoked')),
+    contact text NOT NULL DEFAULT '',
+    version text NOT NULL DEFAULT '',
+    protocol integer NOT NULL DEFAULT 0,
+    -- What it said when it last connected: CPUs, memory, database size; the regions it holds.
+    capacity jsonb NOT NULL DEFAULT '{}',
+    regions jsonb NOT NULL DEFAULT '[]',
+    address text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    approved_at timestamptz,
+    approved_by text REFERENCES users(id) ON DELETE SET NULL,
+    last_seen_at timestamptz
+  );
+  `,
 ];
 
 export async function migrate() {

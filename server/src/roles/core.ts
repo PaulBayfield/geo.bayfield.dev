@@ -1,4 +1,5 @@
-// GeoPol server: the geocoding API, the dashboard and its API.
+// The core: the geocoding API, the dashboard and its API, its own database as a node, and (with
+// FEDERATION_PORT) the other nodes' link (docs/distributed.md).
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -8,17 +9,18 @@ import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { DEV_LOGIN_USER, DIST_DIR, IMPORT_WORKERS, PORT, PUBLIC_URL, oidc, umami } from "./config.ts";
-import { migrate, sql } from "./db.ts";
-import { api } from "./api.ts";
-import { authRoutes, sameOrigin } from "./auth.ts";
-import { geo } from "./geo.ts";
-import { HttpError } from "./http.ts";
-import { flushUsage } from "./access.ts";
-import { loadCountries } from "./geocode.ts";
-import { loadSettings } from "./settings.ts";
-import { loadRestrictions } from "./places.ts";
-import { resumeJobs, startScheduler } from "./import/jobs.ts";
+import { DEV_LOGIN_USER, DIST_DIR, FEDERATION_PORT, IMPORT_WORKERS, PORT, PUBLIC_URL, oidc, umami } from "../config.ts";
+import { migrate, sql } from "../db.ts";
+import { api } from "../api.ts";
+import { authRoutes, sameOrigin } from "../auth.ts";
+import { geo } from "../geo.ts";
+import { HttpError } from "../http.ts";
+import { flushUsage } from "../access.ts";
+import { loadCountries } from "../geocode.ts";
+import { loadSettings } from "../settings.ts";
+import { loadRestrictions } from "../places.ts";
+import { resumeJobs, startScheduler } from "../import/jobs.ts";
+import { startFederation } from "../federation/server.ts";
 
 await migrate();
 await loadSettings();
@@ -46,7 +48,11 @@ const MAP_ORIGINS = ["https://basemaps.cartocdn.com", "https://*.basemaps.cartoc
 const app = new Hono();
 
 app.onError((err, c) => {
-  if (err instanceof HttpError) return c.json({ error: err.message }, err.status);
+  if (err instanceof HttpError) {
+    // A node not answering (docs/distributed.md): worth trying again soon.
+    if (err.status === 503) c.header("Retry-After", "30");
+    return c.json({ error: err.message }, err.status);
+  }
   console.error(err);
   return c.json({ error: "Internal error" }, 500);
 });
@@ -115,9 +121,14 @@ setInterval(
 setInterval(() => void flushUsage().catch((e) => console.warn("Usage flush failed:", e)), 10_000);
 await resumeJobs();
 startScheduler();
+const coreFingerprint = FEDERATION_PORT ? await startFederation() : null;
 
 serve({ fetch: app.fetch, port: PORT }, ({ port }) => {
   console.log(`GeoPol on http://localhost:${port} (public URL ${PUBLIC_URL})`);
   console.log(`  sign-in: ${[oidc && `SSO (${oidc.name})`, DEV_LOGIN_USER && `development sign-in as ${DEV_LOGIN_USER}`].filter(Boolean).join(", ")}`);
   console.log(`  imports: ${IMPORT_WORKERS} parsing threads`);
+  if (coreFingerprint) {
+    console.log(`  nodes: connect on port ${FEDERATION_PORT} (TLS 1.3, ML-KEM-768, ML-DSA-65)`);
+    console.log(`         CORE_FINGERPRINT=${coreFingerprint}`);
+  }
 });

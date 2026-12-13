@@ -8,24 +8,37 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
+export async function api<T>(
+  path: string,
+  init?: { method?: string; body?: unknown },
+): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method: init?.method ?? (init?.body !== undefined ? "POST" : "GET"),
-    headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    headers:
+      init?.body !== undefined
+        ? { "Content-Type": "application/json" }
+        : undefined,
     body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
     credentials: "same-origin",
   });
   if (!res.ok) {
     const data = await res.json().catch(() => null);
-    if (res.status === 401 && path.startsWith("/app/")) window.dispatchEvent(new Event("geopol:signed-out"));
-    throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
+    if (res.status === 401 && path.startsWith("/app/"))
+      window.dispatchEvent(new Event("geopol:signed-out"));
+    throw new ApiError(
+      res.status,
+      data?.error ?? `Request failed (${res.status})`,
+    );
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
-export const query = (params: Record<string, string | number | undefined | null>) => {
+export const query = (
+  params: Record<string, string | number | undefined | null>,
+) => {
   const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
+  for (const [k, v] of Object.entries(params))
+    if (v !== undefined && v !== null && v !== "") q.set(k, String(v));
   const s = q.toString();
   return s ? `?${s}` : "";
 };
@@ -36,10 +49,25 @@ export const ROLES = ["user", "admin"] as const;
 export type Role = (typeof ROLES)[number];
 export const isAdmin = (u: { role: Role }) => u.role === "admin";
 
-export const ENDPOINTS = ["autocomplete", "search", "reverse", "photon"] as const;
+export const ENDPOINTS = [
+  "autocomplete",
+  "search",
+  "reverse",
+  "photon",
+] as const;
 export type Endpoint = (typeof ENDPOINTS)[number];
 
-export const LAYERS = ["house", "street", "locality", "district", "city", "county", "state", "country", "other"] as const;
+export const LAYERS = [
+  "house",
+  "street",
+  "locality",
+  "district",
+  "city",
+  "county",
+  "state",
+  "country",
+  "other",
+] as const;
 
 export interface Me {
   id: string;
@@ -175,10 +203,35 @@ export const FORMATS = ["geopol", "geojson", "photon", "compact"] as const;
 export type Format = (typeof FORMATS)[number];
 
 export interface ServiceSettings {
-  access: { requireKey: boolean; requireKeyFor: Endpoint[]; ipPerMinute: number; keyPerMinute: number; corsOrigins: string[] };
-  results: { defaultLimit: number; maxLimit: number; defaultLanguage: string; layers: string[]; reverseRadius: number; format: Format };
-  ranking: { importance: number; prefix: number; nameMatch: number; near: number; nearKm: number };
-  data: { languages: string[]; houseNumbers: boolean; dumpBaseUrl: string; dumpVersion: string; updateEveryDays: number };
+  access: {
+    requireKey: boolean;
+    requireKeyFor: Endpoint[];
+    ipPerMinute: number;
+    keyPerMinute: number;
+    corsOrigins: string[];
+  };
+  results: {
+    defaultLimit: number;
+    maxLimit: number;
+    defaultLanguage: string;
+    layers: string[];
+    reverseRadius: number;
+    format: Format;
+  };
+  ranking: {
+    importance: number;
+    prefix: number;
+    nameMatch: number;
+    near: number;
+    nearKm: number;
+  };
+  data: {
+    languages: string[];
+    houseNumbers: boolean;
+    dumpBaseUrl: string;
+    dumpVersion: string;
+    updateEveryDays: number;
+  };
   /** Groups of words that mean the same in a query. */
   text: { synonyms: string[][] };
   /** Results never returned: OSM ids ("N123", "X4" for a custom place) and name patterns ("*test*"). */
@@ -224,17 +277,42 @@ export interface UsageRow {
   period: string;
   endpoint: Endpoint;
   requests: number;
+  /** Failed on the server's side (5xx). */
   errors: number;
+  /** Refused for the caller's doing: bad parameters, key, scope or rate (4xx). */
+  rejected: number;
 }
 
 export interface Overview {
-  totals: { regions: number; features: number; addresses: number; databaseBytes: number };
+  totals: {
+    regions: number;
+    features: number;
+    addresses: number;
+    databaseBytes: number;
+  };
   /** Requests per period (YYYY-MM-DD: a day, the Monday of a week, the 1st of a month) and endpoint. */
   usage: Record<UsageGrain, UsageRow[]>;
   /** The keys used most over 30 days (id "": requests without a key; name null: a deleted key). */
-  topKeys: { id: string; name: string | null; prefix: string | null; requests: number; errors: number }[];
+  topKeys: {
+    id: string;
+    name: string | null;
+    prefix: string | null;
+    requests: number;
+    errors: number;
+    rejected: number;
+  }[];
   keys: { total: number; active: number };
-  latency: Partial<Record<Endpoint, { samples: number; p50: number | null; p95: number | null; max: number | null }>>;
+  latency: Partial<
+    Record<
+      Endpoint,
+      {
+        samples: number;
+        p50: number | null;
+        p95: number | null;
+        max: number | null;
+      }
+    >
+  >;
   job: { id: number; progress: JobProgress | null } | null;
 }
 

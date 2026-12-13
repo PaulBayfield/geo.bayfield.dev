@@ -2,7 +2,13 @@
 // uses it, and how fast it answers.
 
 import { useState } from "react";
-import type { Endpoint, Overview, Region, UsageGrain, UsageRow } from "../lib/api";
+import type {
+  Endpoint,
+  Overview,
+  Region,
+  UsageGrain,
+  UsageRow,
+} from "../lib/api";
 import { ENDPOINTS } from "../lib/api";
 import { useApp } from "../lib/app";
 import { useApi } from "../lib/hooks";
@@ -11,12 +17,21 @@ import { JobRow } from "./ActivityPanel";
 import { CopyButton } from "./common";
 import { Globe } from "./icons";
 
-const COLORS: Record<Endpoint, string> = { autocomplete: "#2bb39a", search: "#2383e2", reverse: "#9b6dd6", photon: "#e8a33d" };
+const COLORS: Record<Endpoint, string> = {
+  autocomplete: "#2bb39a",
+  search: "#2383e2",
+  reverse: "#9b6dd6",
+  photon: "#e8a33d",
+};
 /** Bottom to top. Ordered so neighbouring segments stay distinct with colour-blindness (blue and violet apart). */
 const STACK: Endpoint[] = ["search", "photon", "reverse", "autocomplete"];
 
 /** How many periods each chart shows; the server sends twice as many, for the previous period. */
-const WINDOW: Record<UsageGrain, number> = { daily: 30, weekly: 26, monthly: 12 };
+const WINDOW: Record<UsageGrain, number> = {
+  daily: 30,
+  weekly: 26,
+  monthly: 12,
+};
 const GRAINS: UsageGrain[] = ["daily", "weekly", "monthly"];
 const GRAIN_KEY = "geopol.usageGrain";
 const DAY = 86_400_000;
@@ -26,34 +41,60 @@ interface Bucket {
   by: Record<Endpoint, number>;
   total: number;
   errors: number;
+  rejected: number;
 }
 
 /** The last `count` periods (UTC, as the server counts them), oldest first, every one present. */
 function periods(grain: UsageGrain, count: number): string[] {
   const now = new Date();
-  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const today = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate(),
+  );
   const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
   return Array.from({ length: count }, (_, i) => {
     const back = count - 1 - i;
     if (grain === "daily") return iso(today - back * DAY);
-    if (grain === "weekly") return iso(today - ((now.getUTCDay() + 6) % 7) * DAY - back * 7 * DAY);
+    if (grain === "weekly")
+      return iso(today - ((now.getUTCDay() + 6) % 7) * DAY - back * 7 * DAY);
     return iso(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
   });
 }
 
-function buckets(rows: UsageRow[] | undefined, grain: UsageGrain, count: number): Bucket[] {
+function buckets(
+  rows: UsageRow[] | undefined,
+  grain: UsageGrain,
+  count: number,
+): Bucket[] {
   const byPeriod = new Map<string, UsageRow[]>();
-  for (const r of rows ?? []) byPeriod.set(r.period, [...(byPeriod.get(r.period) ?? []), r]);
+  for (const r of rows ?? [])
+    byPeriod.set(r.period, [...(byPeriod.get(r.period) ?? []), r]);
   return periods(grain, count).map((period) => {
     const list = byPeriod.get(period) ?? [];
-    const by = Object.fromEntries(ENDPOINTS.map((e) => [e, list.filter((r) => r.endpoint === e).reduce((n, r) => n + r.requests, 0)])) as Record<Endpoint, number>;
-    return { period, by, total: list.reduce((n, r) => n + r.requests, 0), errors: list.reduce((n, r) => n + r.errors, 0) };
+    const by = Object.fromEntries(
+      ENDPOINTS.map((e) => [
+        e,
+        list
+          .filter((r) => r.endpoint === e)
+          .reduce((n, r) => n + r.requests, 0),
+      ]),
+    ) as Record<Endpoint, number>;
+    return {
+      period,
+      by,
+      total: list.reduce((n, r) => n + r.requests, 0),
+      errors: list.reduce((n, r) => n + r.errors, 0),
+      rejected: list.reduce((n, r) => n + (r.rejected ?? 0), 0),
+    };
   });
 }
 
-const sum = (list: Bucket[], pick: (b: Bucket) => number = (b) => b.total) => list.reduce((n, b) => n + pick(b), 0);
+const sum = (list: Bucket[], pick: (b: Bucket) => number = (b) => b.total) =>
+  list.reduce((n, b) => n + pick(b), 0);
 /** Change from `before` to `now`, or null when there's nothing to compare with. */
-const change = (now: number, before: number) => (before > 0 ? (now - before) / before : null);
+const change = (now: number, before: number) =>
+  before > 0 ? (now - before) / before : null;
 
 /** A round axis maximum: 1, 2, 2.5, 5 × 10ⁿ. */
 function niceMax(v: number): number {
@@ -76,7 +117,9 @@ export function OverviewPage() {
   const { navigate, jobs, server } = useApp();
   const data = useApi<Overview>("/app/overview", true).data;
   const regions = useApi<Region[]>("/app/regions", true).data;
-  const running = (jobs ?? []).filter((j) => j.status === "running" || j.status === "queued");
+  const running = (jobs ?? []).filter(
+    (j) => j.status === "running" || j.status === "queued",
+  );
 
   // The headline numbers, from the last 60 days.
   const days = buckets(data?.usage.daily, "daily", 60);
@@ -87,6 +130,7 @@ export function OverviewPage() {
   const total7 = sum(last7);
   const total30 = sum(last30);
   const errors30 = sum(last30, (b) => b.errors);
+  const rejected30 = sum(last30, (b) => b.rejected);
   const delta7 = change(total7, sum(days.slice(-14, -7)));
   const delta30 = change(total30, sum(days.slice(0, 30)));
   const example = `curl "${server?.publicUrl ?? location.origin}/v1/autocomplete?q=paris&limit=5"`;
@@ -98,7 +142,10 @@ export function OverviewPage() {
           <Globe size={32} />
           <h2>{t("welcome")}</h2>
           <p className="muted">{t("welcomeHint")}</p>
-          <button className="primary-button" onClick={() => navigate({ name: "regions" })}>
+          <button
+            className="primary-button"
+            onClick={() => navigate({ name: "regions" })}
+          >
             {t("chooseRegions")}
           </button>
         </div>
@@ -110,25 +157,72 @@ export function OverviewPage() {
   return (
     <div className="page">
       <div className="stat-grid">
-        <Stat label={t("requestsToday")} value={v(f.number(today.total))} hint={data ? t("yesterdayN", { n: f.number(yesterday.total) }) : undefined} />
-        <Stat label={t("requestsLast7Days")} value={v(f.number(total7))} delta={delta7} hint={t("vsPrevious7")} />
-        <Stat label={t("requestsLast30Days")} value={v(f.number(total30))} delta={delta30} hint={t("vsPrevious30")} spark={data ? last30 : undefined} />
+        <Stat
+          label={t("requestsToday")}
+          value={v(f.number(today.total))}
+          hint={
+            data ? t("yesterdayN", { n: f.number(yesterday.total) }) : undefined
+          }
+        />
+        <Stat
+          label={t("requestsLast7Days")}
+          value={v(f.number(total7))}
+          delta={delta7}
+          hint={t("vsPrevious7")}
+        />
+        <Stat
+          label={t("requestsLast30Days")}
+          value={v(f.number(total30))}
+          delta={delta30}
+          hint={t("vsPrevious30")}
+          spark={data ? last30 : undefined}
+        />
         <Stat
           label={t("errorRate")}
           value={v(total30 ? f.percent(errors30 / total30) : "—")}
-          hint={data ? t("errorRateHint", { n: f.number(errors30) }) : undefined}
+          hint={
+            data
+              ? t("errorRateHint", {
+                  n: f.number(errors30),
+                  r: f.number(rejected30),
+                })
+              : undefined
+          }
+          title={t("errorRateTitle")}
         />
-        <Stat label={t("regions")} value={v(f.number(data?.totals.regions ?? 0))} onClick={() => navigate({ name: "regions" })} />
+        <Stat
+          label={t("regions")}
+          value={v(f.number(data?.totals.regions ?? 0))}
+          onClick={() => navigate({ name: "regions" })}
+        />
         <Stat
           label={t("places")}
-          value={v(f.compact((data?.totals.features ?? 0) + (data?.totals.addresses ?? 0)))}
-          hint={data ? t("placesHint", { features: f.compact(data.totals.features), addresses: f.compact(data.totals.addresses) }) : undefined}
+          value={v(
+            f.compact(
+              (data?.totals.features ?? 0) + (data?.totals.addresses ?? 0),
+            ),
+          )}
+          hint={
+            data
+              ? t("placesHint", {
+                  features: f.compact(data.totals.features),
+                  addresses: f.compact(data.totals.addresses),
+                })
+              : undefined
+          }
         />
-        <Stat label={t("database")} value={v(f.bytes(data?.totals.databaseBytes ?? 0))} />
+        <Stat
+          label={t("database")}
+          value={v(f.bytes(data?.totals.databaseBytes ?? 0))}
+        />
         <Stat
           label={t("apiKeys")}
           value={v(f.number(data?.keys.active ?? 0))}
-          hint={data && data.keys.total !== data.keys.active ? t("ofTotal", { n: data.keys.total }) : undefined}
+          hint={
+            data && data.keys.total !== data.keys.active
+              ? t("ofTotal", { n: data.keys.total })
+              : undefined
+          }
           onClick={() => navigate({ name: "keys" })}
         />
       </div>
@@ -165,14 +259,25 @@ export function OverviewPage() {
                   <tr key={e}>
                     <td>
                       <span className="endpoint-name">
-                        <i className="swatch" style={{ background: COLORS[e] }} />
+                        <i
+                          className="swatch"
+                          style={{ background: COLORS[e] }}
+                        />
                         {t(`endpoint_${e}`)}
                       </span>
                     </td>
-                    <td className="num tabular">{l?.p50 != null ? f.ms(l.p50) : "—"}</td>
-                    <td className="num tabular">{l?.p95 != null ? f.ms(l.p95) : "—"}</td>
-                    <td className="num tabular muted">{l?.max != null ? f.ms(l.max) : "—"}</td>
-                    <td className="num tabular muted">{l ? f.number(l.samples) : 0}</td>
+                    <td className="num tabular">
+                      {l?.p50 != null ? f.ms(l.p50) : "—"}
+                    </td>
+                    <td className="num tabular">
+                      {l?.p95 != null ? f.ms(l.p95) : "—"}
+                    </td>
+                    <td className="num tabular muted">
+                      {l?.max != null ? f.ms(l.max) : "—"}
+                    </td>
+                    <td className="num tabular muted">
+                      {l ? f.number(l.samples) : 0}
+                    </td>
                   </tr>
                 );
               })}
@@ -190,10 +295,16 @@ export function OverviewPage() {
         </div>
         <p className="small muted">{t("tryItHint")}</p>
         <div className="button-row">
-          <button className="text-button" onClick={() => navigate({ name: "playground" })}>
+          <button
+            className="text-button"
+            onClick={() => navigate({ name: "playground" })}
+          >
             {t("openPlayground")}
           </button>
-          <button className="text-button" onClick={() => navigate({ name: "docs" })}>
+          <button
+            className="text-button"
+            onClick={() => navigate({ name: "docs" })}
+          >
             {t("readDocs")}
           </button>
         </div>
@@ -225,17 +336,35 @@ function UsageCard({ data }: { data: Overview | undefined }) {
   const total = sum(shown);
   const errors = sum(shown, (b) => b.errors);
   const delta = change(total, sum(all.slice(0, n)));
-  const peak = shown.reduce((best, b) => (b.total > best.total ? b : best), shown[0]);
+  const peak = shown.reduce(
+    (best, b) => (b.total > best.total ? b : best),
+    shown[0],
+  );
   const max = niceMax(Math.max(...shown.map((b) => b.total)));
-  const byEndpoint = Object.fromEntries(ENDPOINTS.map((e) => [e, sum(shown, (b) => b.by[e])])) as Record<Endpoint, number>;
+  const byEndpoint = Object.fromEntries(
+    ENDPOINTS.map((e) => [e, sum(shown, (b) => b.by[e])]),
+  ) as Record<Endpoint, number>;
 
   const label = (period: string) =>
-    grain === "daily" ? f.weekday(period) : grain === "weekly" ? t("weekOf", { date: f.dayMonth(period) }) : f.monthYear(period);
-  const tick = (period: string) => (grain === "monthly" ? f.shortMonth(period) : f.dayMonth(period));
+    grain === "daily"
+      ? f.weekday(period)
+      : grain === "weekly"
+        ? t("weekOf", { date: f.dayMonth(period) })
+        : f.monthYear(period);
+  const tick = (period: string) =>
+    grain === "monthly" ? f.shortMonth(period) : f.dayMonth(period);
   // Every 7th day / 4th week back from the latest, every month.
   const every = grain === "daily" ? 7 : grain === "weekly" ? 4 : 1;
-  const average = { daily: "averagePerDay", weekly: "averagePerWeek", monthly: "averagePerMonth" } as const;
-  const hint = { daily: "usageDailyHint", weekly: "usageWeeklyHint", monthly: "usageMonthlyHint" } as const;
+  const average = {
+    daily: "averagePerDay",
+    weekly: "averagePerWeek",
+    monthly: "averagePerMonth",
+  } as const;
+  const hint = {
+    daily: "usageDailyHint",
+    weekly: "usageWeeklyHint",
+    monthly: "usageMonthlyHint",
+  } as const;
   const hovered = hover != null ? shown[hover] : null;
 
   return (
@@ -246,7 +375,13 @@ function UsageCard({ data }: { data: Overview | undefined }) {
         </h2>
         <div className="segmented" role="tablist" aria-label={t("usage")}>
           {GRAINS.map((g) => (
-            <button key={g} role="tab" aria-selected={g === grain} className={g === grain ? "active" : ""} onClick={() => setGrain(g)}>
+            <button
+              key={g}
+              role="tab"
+              aria-selected={g === grain}
+              className={g === grain ? "active" : ""}
+              onClick={() => setGrain(g)}
+            >
               {t(g)}
             </button>
           ))}
@@ -254,9 +389,21 @@ function UsageCard({ data }: { data: Overview | undefined }) {
       </div>
 
       <div className="usage-summary">
-        <Figure label={t("total")} value={data ? f.number(total) : "…"} delta={delta} deltaHint={t("vsPrevious")} />
-        <Figure label={t(average[grain])} value={data ? f.number(Math.round(total / n)) : "…"} />
-        <Figure label={t("peak")} value={data && peak.total ? f.number(peak.total) : "—"} sub={data && peak.total ? label(peak.period) : undefined} />
+        <Figure
+          label={t("total")}
+          value={data ? f.number(total) : "…"}
+          delta={delta}
+          deltaHint={t("vsPrevious")}
+        />
+        <Figure
+          label={t(average[grain])}
+          value={data ? f.number(Math.round(total / n)) : "…"}
+        />
+        <Figure
+          label={t("peak")}
+          value={data && peak.total ? f.number(peak.total) : "—"}
+          sub={data && peak.total ? label(peak.period) : undefined}
+        />
         <Figure
           label={t("errors")}
           value={data ? f.number(errors) : "…"}
@@ -276,7 +423,11 @@ function UsageCard({ data }: { data: Overview | undefined }) {
             <i />
             <i />
           </div>
-          <div className={`usage-bars${focusEndpoint ? " focused" : ""}`} role="list" aria-label={`${t("usage")}, ${t(hint[grain])}`}>
+          <div
+            className={`usage-bars${focusEndpoint ? " focused" : ""}`}
+            role="list"
+            aria-label={`${t("usage")}, ${t(hint[grain])}`}
+          >
             {shown.map((b, i) => (
               <div
                 key={b.period}
@@ -289,13 +440,21 @@ function UsageCard({ data }: { data: Overview | undefined }) {
                 onBlur={() => setHover(null)}
               >
                 {b.total > 0 && (
-                  <div className="usage-stack" style={{ height: `${(100 * b.total) / max}%` }}>
+                  <div
+                    className="usage-stack"
+                    style={{ height: `${(100 * b.total) / max}%` }}
+                  >
                     {STACK.map((e) =>
                       b.by[e] ? (
                         <span
                           key={e}
-                          className={focusEndpoint && focusEndpoint !== e ? "dim" : ""}
-                          style={{ height: `${(100 * b.by[e]) / b.total}%`, background: COLORS[e] }}
+                          className={
+                            focusEndpoint && focusEndpoint !== e ? "dim" : ""
+                          }
+                          style={{
+                            height: `${(100 * b.by[e]) / b.total}%`,
+                            background: COLORS[e],
+                          }}
                         />
                       ) : null,
                     )}
@@ -314,7 +473,9 @@ function UsageCard({ data }: { data: Overview | undefined }) {
                 {label(hovered.period)}
                 {hover === shown.length - 1 && ` · ${t("soFar")}`}
               </div>
-              <div className="chart-tooltip-total tabular">{f.number(hovered.total)}</div>
+              <div className="chart-tooltip-total tabular">
+                {f.number(hovered.total)}
+              </div>
               {[...STACK].reverse().map((e) => (
                 <div key={e} className="chart-tooltip-row">
                   <i style={{ background: COLORS[e] }} />
@@ -327,17 +488,34 @@ function UsageCard({ data }: { data: Overview | undefined }) {
                   <i />
                   <span className="muted">{t("errors")}</span>
                   <b className="tabular">
-                    {f.number(hovered.errors)} · {f.percent(hovered.errors / hovered.total)}
+                    {f.number(hovered.errors)} ·{" "}
+                    {f.percent(hovered.errors / hovered.total)}
+                  </b>
+                </div>
+              )}
+              {hovered.rejected > 0 && (
+                <div
+                  className={`chart-tooltip-row${hovered.errors > 0 ? "" : " errors"}`}
+                >
+                  <i />
+                  <span className="muted">{t("rejected")}</span>
+                  <b className="tabular">
+                    {f.number(hovered.rejected)} ·{" "}
+                    {f.percent(hovered.rejected / hovered.total)}
                   </b>
                 </div>
               )}
             </div>
           )}
-          {data && total === 0 && <div className="usage-empty muted small">{t("noRequestsYet")}</div>}
+          {data && total === 0 && (
+            <div className="usage-empty muted small">{t("noRequestsYet")}</div>
+          )}
         </div>
         <div className="usage-x" aria-hidden>
           {shown.map((b, i) => (
-            <span key={b.period}>{(shown.length - 1 - i) % every === 0 ? tick(b.period) : ""}</span>
+            <span key={b.period}>
+              {(shown.length - 1 - i) % every === 0 ? tick(b.period) : ""}
+            </span>
           ))}
         </div>
       </div>
@@ -355,7 +533,9 @@ function UsageCard({ data }: { data: Overview | undefined }) {
             <i className="swatch" style={{ background: COLORS[e] }} />
             <span>{t(`endpoint_${e}`)}</span>
             <b className="tabular">{f.number(byEndpoint[e])}</b>
-            <span className="muted tabular">{total ? f.percent(byEndpoint[e] / total) : "—"}</span>
+            <span className="muted tabular">
+              {total ? f.percent(byEndpoint[e] / total) : "—"}
+            </span>
           </button>
         ))}
       </div>
@@ -365,7 +545,13 @@ function UsageCard({ data }: { data: Overview | undefined }) {
 
 // ---------- Who calls: the keys used most ----------
 
-function TopKeys({ data, total30 }: { data: Overview | undefined; total30: number }) {
+function TopKeys({
+  data,
+  total30,
+}: {
+  data: Overview | undefined;
+  total30: number;
+}) {
   const { t, f } = useSettings();
   const { navigate } = useApp();
   const rows = data?.topKeys ?? [];
@@ -383,6 +569,7 @@ function TopKeys({ data, total30 }: { data: Overview | undefined; total30: numbe
               <th>{t("name")}</th>
               <th className="num">{t("samples")}</th>
               <th>{t("share")}</th>
+              <th className="num">{t("rejected")}</th>
               <th className="num">{t("errors")}</th>
             </tr>
           </thead>
@@ -390,10 +577,26 @@ function TopKeys({ data, total30 }: { data: Overview | undefined; total30: numbe
             {rows.map((k) => {
               const share = total30 ? k.requests / total30 : 0;
               return (
-                <tr key={k.id || "-"} className={k.id && k.name ? "clickable" : ""} onClick={k.id && k.name ? () => navigate({ name: "keys" }) : undefined}>
+                <tr
+                  key={k.id || "-"}
+                  className={k.id && k.name ? "clickable" : ""}
+                  onClick={
+                    k.id && k.name
+                      ? () => navigate({ name: "keys" })
+                      : undefined
+                  }
+                >
                   <td>
-                    {k.id === "" ? <span className="muted">{t("withoutKey")}</span> : k.name ?? <span className="muted">{t("deletedKey")}</span>}
-                    {k.prefix && <span className="key-prefix muted">{k.prefix}…</span>}
+                    {k.id === "" ? (
+                      <span className="muted">{t("withoutKey")}</span>
+                    ) : (
+                      (k.name ?? (
+                        <span className="muted">{t("deletedKey")}</span>
+                      ))
+                    )}
+                    {k.prefix && (
+                      <span className="key-prefix muted">{k.prefix}…</span>
+                    )}
                   </td>
                   <td className="num tabular">{f.number(k.requests)}</td>
                   <td>
@@ -401,7 +604,12 @@ function TopKeys({ data, total30 }: { data: Overview | undefined; total30: numbe
                       <i style={{ width: `${Math.max(2, 100 * share)}%` }} />
                     </span>
                   </td>
-                  <td className="num tabular muted">{k.errors ? f.number(k.errors) : "—"}</td>
+                  <td className="num tabular muted">
+                    {k.rejected ? f.number(k.rejected) : "—"}
+                  </td>
+                  <td className="num tabular muted">
+                    {k.errors ? f.number(k.errors) : "—"}
+                  </td>
                 </tr>
               );
             })}
@@ -431,6 +639,7 @@ function Stat({
   hint,
   delta,
   spark,
+  title,
   onClick,
 }: {
   label: string;
@@ -438,13 +647,19 @@ function Stat({
   hint?: string;
   delta?: number | null;
   spark?: Bucket[];
+  /** What the figure counts, on hover. */
+  title?: string;
   onClick?: () => void;
 }) {
   const Tag = onClick ? "button" : "div";
   // A "vs previous" hint only makes sense next to a change.
   const showHint = !!hint && delta !== null;
   return (
-    <Tag className={`stat${onClick ? " clickable" : ""}`} onClick={onClick}>
+    <Tag
+      className={`stat${onClick ? " clickable" : ""}`}
+      onClick={onClick}
+      title={title}
+    >
       <span className="stat-label">{label}</span>
       <span className="stat-value tabular">{value}</span>
       {(delta != null || showHint) && (
@@ -465,23 +680,46 @@ function Sparkline({ buckets }: { buckets: Bucket[] }) {
   return (
     <span className="sparkline" aria-hidden>
       {buckets.map((b) => (
-        <i key={b.period} title={`${f.dayMonth(b.period)}: ${f.number(b.total)}`}>
-          <span style={{ height: `${b.total ? Math.max(8, (100 * b.total) / max) : 0}%` }} />
+        <i
+          key={b.period}
+          title={`${f.dayMonth(b.period)}: ${f.number(b.total)}`}
+        >
+          <span
+            style={{
+              height: `${b.total ? Math.max(8, (100 * b.total) / max) : 0}%`,
+            }}
+          />
         </i>
       ))}
     </span>
   );
 }
 
-function Figure({ label, value, sub, delta, deltaHint }: { label: string; value: string; sub?: string; delta?: number | null; deltaHint?: string }) {
+function Figure({
+  label,
+  value,
+  sub,
+  delta,
+  deltaHint,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  delta?: number | null;
+  deltaHint?: string;
+}) {
   return (
     <div className="figure">
       <span className="stat-label">{label}</span>
       <span className="figure-value tabular">{value}</span>
       <span className="small muted figure-sub">
-        {delta !== undefined && <Delta value={delta ?? null} hint={deltaHint} />}
+        {delta !== undefined && (
+          <Delta value={delta ?? null} hint={deltaHint} />
+        )}
         {sub}
-        {delta != null && deltaHint && <span className="figure-delta-hint"> {deltaHint}</span>}
+        {delta != null && deltaHint && (
+          <span className="figure-delta-hint"> {deltaHint}</span>
+        )}
       </span>
     </div>
   );

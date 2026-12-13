@@ -245,6 +245,12 @@ const MIGRATIONS: string[] = [
   /* each device picks how long it stays signed in without activity */ `
   ALTER TABLE sessions ADD COLUMN idle_days integer NOT NULL DEFAULT 30;
   `,
+  /* requests refused for the caller's own doing (400, 401, 403, 429…) counted apart from server errors.
+     Until now both were "errors", while the server's own failures were also logged: what's counted so
+     far is taken as refused. */ `
+  ALTER TABLE api_usage ADD COLUMN rejected integer NOT NULL DEFAULT 0;
+  UPDATE api_usage SET rejected = errors, errors = 0;
+  `,
 ];
 
 export async function migrate() {

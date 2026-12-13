@@ -15,8 +15,15 @@
 import { Hono, type Context } from "hono";
 import { authorize, corsOrigin, track, type Caller } from "./access.ts";
 import { cacheKey, cached, remember } from "./cache.ts";
-import { find, formatted, limitOf, reverse, toPhoton, type Filters } from "./geocode.ts";
-import { bad } from "./http.ts";
+import {
+  find,
+  formatted,
+  limitOf,
+  reverse,
+  toPhoton,
+  type Filters,
+} from "./geocode.ts";
+import { bad, HttpError } from "./http.ts";
 import { sql } from "./db.ts";
 import { FORMATS, settings, type Endpoint, type Format } from "./settings.ts";
 
@@ -26,14 +33,23 @@ export const geo = new Hono();
 
 const listParam = (c: Context, name: string): string[] => {
   const all = c.req.queries(name) ?? [];
-  return all.flatMap((v) => v.split(",")).map((s) => s.trim()).filter(Boolean);
+  return all
+    .flatMap((v) => v.split(","))
+    .map((s) => s.trim())
+    .filter(Boolean);
 };
 
-function number(c: Context, name: string, min: number, max: number): number | undefined {
+function number(
+  c: Context,
+  name: string,
+  min: number,
+  max: number,
+): number | undefined {
   const v = c.req.query(name);
   if (v === undefined || v === "") return undefined;
   const n = Number(v);
-  if (!Number.isFinite(n) || n < min || n > max) throw bad(`${name} should be a number between ${min} and ${max}`);
+  if (!Number.isFinite(n) || n < min || n > max)
+    throw bad(`${name} should be a number between ${min} and ${max}`);
   return n;
 }
 
@@ -51,7 +67,8 @@ function bbox(c: Context): Filters["bbox"] {
   const v = c.req.query("bbox");
   if (!v) return undefined;
   const parts = v.split(",").map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n))) throw bad("bbox is west,south,east,north");
+  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n)))
+    throw bad("bbox is west,south,east,north");
   return parts as [number, number, number, number];
 }
 
@@ -64,11 +81,17 @@ const lang = (c: Context) => {
 function format(c: Context): Format {
   const f = c.req.query("format")?.toLowerCase();
   if (!f) return settings().results.format;
-  if (!(FORMATS as readonly string[]).includes(f)) throw bad(`format should be one of ${FORMATS.join(", ")}`);
+  if (!(FORMATS as readonly string[]).includes(f))
+    throw bad(`format should be one of ${FORMATS.join(", ")}`);
   return f as Format;
 }
 
-function filters(c: Context, layerParam: string, tagParam: string, caller: Caller): Filters {
+function filters(
+  c: Context,
+  layerParam: string,
+  tagParam: string,
+  caller: Caller,
+): Filters {
   return {
     viewer: caller.key?.id ?? null,
     limit: number(c, "limit", 1, 1000),
@@ -82,7 +105,10 @@ function filters(c: Context, layerParam: string, tagParam: string, caller: Calle
 
 // ---------- One handler around every endpoint: access, CORS, timing, counting ----------
 
-function endpoint(name: Endpoint, run: (c: Context, caller: Caller) => Promise<unknown>) {
+function endpoint(
+  name: Endpoint,
+  run: (c: Context, caller: Caller) => Promise<unknown>,
+) {
   return async (c: Context) => {
     const started = performance.now();
     const origin = corsOrigin(c);
@@ -104,13 +130,20 @@ function endpoint(name: Endpoint, run: (c: Context, caller: Caller) => Promise<u
         remember(key, body);
       }
       const ms = performance.now() - started;
-      track(caller, name, ms, false);
+      track(caller, name, ms, "ok");
       if (settings().cache.enabled) c.header("X-Cache", hit ? "HIT" : "MISS");
       c.header("Server-Timing", `geo;dur=${ms.toFixed(1)}`);
       c.header("Cache-Control", "no-store");
       return c.json(body as object);
     } catch (e) {
-      track(caller, name, performance.now() - started, true);
+      // A bad parameter, key or rate is the caller's doing; anything else (a 503 included) is ours.
+      const refused = e instanceof HttpError && e.status < 500;
+      track(
+        caller,
+        name,
+        performance.now() - started,
+        refused ? "rejected" : "error",
+      );
       throw e;
     }
   };
@@ -140,7 +173,11 @@ geo.get(
   "/v1/autocomplete",
   endpoint("autocomplete", async (c, caller) => {
     const [l, fmt] = [lang(c), format(c)];
-    return formatted(await find(query(c), filters(c, "layers", "tags", caller), true), l, fmt);
+    return formatted(
+      await find(query(c), filters(c, "layers", "tags", caller), true),
+      l,
+      fmt,
+    );
   }),
 );
 
@@ -148,7 +185,11 @@ geo.get(
   "/v1/search",
   endpoint("search", async (c, caller) => {
     const [l, fmt] = [lang(c), format(c)];
-    return formatted(await find(query(c), filters(c, "layers", "tags", caller), false), l, fmt);
+    return formatted(
+      await find(query(c), filters(c, "layers", "tags", caller), false),
+      l,
+      fmt,
+    );
   }),
 );
 
@@ -157,7 +198,12 @@ geo.get(
   endpoint("reverse", async (c, caller) => {
     const p = point(c, true)!;
     const fmt = format(c);
-    const hits = await reverse(p.lat, p.lon, { radius: number(c, "radius", 1, 100_000), limit: limitOf(number(c, "limit", 1, 1000) ?? 10), layers: listParam(c, "layers"), viewer: caller.key?.id ?? null });
+    const hits = await reverse(p.lat, p.lon, {
+      radius: number(c, "radius", 1, 100_000),
+      limit: limitOf(number(c, "limit", 1, 1000) ?? 10),
+      layers: listParam(c, "layers"),
+      viewer: caller.key?.id ?? null,
+    });
     return formatted(hits, lang(c), fmt);
   }),
 );
@@ -166,7 +212,12 @@ geo.get(
 
 geo.get(
   "/api",
-  endpoint("photon", async (c, caller) => toPhoton(await find(query(c), filters(c, "layer", "osm_tag", caller), true), lang(c))),
+  endpoint("photon", async (c, caller) =>
+    toPhoton(
+      await find(query(c), filters(c, "layer", "osm_tag", caller), true),
+      lang(c),
+    ),
+  ),
 );
 
 geo.get(
@@ -175,7 +226,12 @@ geo.get(
     const p = point(c, true)!;
     // Photon's radius is in kilometres.
     const km = number(c, "radius", 0.001, 100);
-    const hits = await reverse(p.lat, p.lon, { radius: km !== undefined ? km * 1000 : undefined, limit: limitOf(number(c, "limit", 1, 1000) ?? 1), layers: listParam(c, "layer"), viewer: caller.key?.id ?? null });
+    const hits = await reverse(p.lat, p.lon, {
+      radius: km !== undefined ? km * 1000 : undefined,
+      limit: limitOf(number(c, "limit", 1, 1000) ?? 1),
+      layers: listParam(c, "layer"),
+      viewer: caller.key?.id ?? null,
+    });
     return toPhoton(hits, lang(c));
   }),
 );
@@ -185,8 +241,14 @@ geo.get(
 geo.get("/v1/status", async (c) => {
   const origin = corsOrigin(c);
   if (origin) c.header("Access-Control-Allow-Origin", origin);
-  const regions = await sql`SELECT id, name, dump_date, imported_at, features, addresses FROM regions WHERE imported_at IS NOT NULL ORDER BY name`;
+  const regions =
+    await sql`SELECT id, name, dump_date, imported_at, features, addresses FROM regions WHERE imported_at IS NOT NULL ORDER BY name`;
   const a = settings().access;
-  return c.json({ ok: true, keyRequired: a.requireKey ? ["autocomplete", "search", "reverse", "photon"] : a.requireKeyFor, regions });
+  return c.json({
+    ok: true,
+    keyRequired: a.requireKey
+      ? ["autocomplete", "search", "reverse", "photon"]
+      : a.requireKeyFor,
+    regions,
+  });
 });
-

@@ -3,9 +3,27 @@
 
 import { Hono, type Context } from "hono";
 import { sql } from "./db.ts";
-import { SESSION_MAX_DAYS, APP_VERSION, IMPORT_WORKERS, UPDATE_CHECK, oidc } from "./config.ts";
-import { requireAdmin, requireUser, signOutEverywhere, type AppEnv } from "./auth.ts";
-import { DURATIONS, TOO_RECENT, canRevoke, isDuration, rememberDays, sessionExpiry } from "./sessions.ts";
+import {
+  SESSION_MAX_DAYS,
+  APP_VERSION,
+  IMPORT_WORKERS,
+  UPDATE_CHECK,
+  oidc,
+} from "./config.ts";
+import {
+  requireAdmin,
+  requireUser,
+  signOutEverywhere,
+  type AppEnv,
+} from "./auth.ts";
+import {
+  DURATIONS,
+  TOO_RECENT,
+  canRevoke,
+  isDuration,
+  rememberDays,
+  sessionExpiry,
+} from "./sessions.ts";
 import { sha256 } from "./crypto.ts";
 import { HttpError, bad, body, rateLimit, str } from "./http.ts";
 import { RELEASES_URL, updateStatus } from "./updates.ts";
@@ -33,27 +51,36 @@ const idOf = (c: Context) => c.req.param("id") ?? "";
 api.get("/overview", async (c) => {
   // Usage rolled up three ways, each window twice as long as the chart shows, so a period can be
   // compared with the one before it: 60 days, 52 weeks (ISO, from Monday), 24 months.
-  const [[totals], daily, weekly, monthly, topKeys, [keys]] = await Promise.all([
-    sql`
+  const [[totals], daily, weekly, monthly, topKeys, [keys]] = await Promise.all(
+    [
+      sql`
       SELECT count(*)::int AS regions, coalesce(sum(features), 0)::int AS features, coalesce(sum(addresses), 0)::int AS addresses,
              pg_database_size(current_database())::float8 AS database_bytes
       FROM regions WHERE imported_at IS NOT NULL`,
-    sql`
-      SELECT day::text AS period, endpoint, sum(requests)::int AS requests, sum(errors)::int AS errors
+      sql`
+      SELECT day::text AS period, endpoint, sum(requests)::int AS requests, sum(errors)::int AS errors, sum(rejected)::int AS rejected
       FROM api_usage WHERE day > current_date - 60 GROUP BY 1, 2 ORDER BY 1`,
-    sql`
-      SELECT date_trunc('week', day)::date::text AS period, endpoint, sum(requests)::int AS requests, sum(errors)::int AS errors
+      sql`
+      SELECT date_trunc('week', day)::date::text AS period, endpoint, sum(requests)::int AS requests, sum(errors)::int AS errors, sum(rejected)::int AS rejected
       FROM api_usage WHERE day >= date_trunc('week', current_date) - interval '51 weeks' GROUP BY 1, 2 ORDER BY 1`,
-    sql`
-      SELECT date_trunc('month', day)::date::text AS period, endpoint, sum(requests)::int AS requests, sum(errors)::int AS errors
+      sql`
+      SELECT date_trunc('month', day)::date::text AS period, endpoint, sum(requests)::int AS requests, sum(errors)::int AS errors, sum(rejected)::int AS rejected
       FROM api_usage WHERE day >= date_trunc('month', current_date) - interval '23 months' GROUP BY 1, 2 ORDER BY 1`,
-    sql`
-      SELECT u.key_id AS id, k.name, k.prefix, sum(u.requests)::int AS requests, sum(u.errors)::int AS errors
+      sql`
+      SELECT u.key_id AS id, k.name, k.prefix, sum(u.requests)::int AS requests, sum(u.errors)::int AS errors, sum(u.rejected)::int AS rejected
       FROM api_usage u LEFT JOIN api_keys k ON k.id = u.key_id
       WHERE u.day > current_date - 30 GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 6`,
-    sql`SELECT count(*)::int AS total, count(*) FILTER (WHERE NOT disabled AND (expires_at IS NULL OR expires_at > now()))::int AS active FROM api_keys`,
-  ]);
-  return c.json({ totals, usage: { daily, weekly, monthly }, topKeys, keys, latency: latencyStats(), job: liveProgress() });
+      sql`SELECT count(*)::int AS total, count(*) FILTER (WHERE NOT disabled AND (expires_at IS NULL OR expires_at > now()))::int AS active FROM api_keys`,
+    ],
+  );
+  return c.json({
+    totals,
+    usage: { daily, weekly, monthly },
+    topKeys,
+    keys,
+    latency: latencyStats(),
+    job: liveProgress(),
+  });
 });
 
 // ---------- Regions, the catalog, imports ----------
@@ -69,7 +96,9 @@ api.get("/regions", async (c) => {
       FROM regions r ORDER BY r.name`,
     regionSizes(),
   ]);
-  return c.json(regions.map((r) => ({ ...r, bytes: sizes[r.id as string] ?? 0 })));
+  return c.json(
+    regions.map((r) => ({ ...r, bytes: sizes[r.id as string] ?? 0 })),
+  );
 });
 
 api.get("/catalog", async (c) => {
@@ -80,9 +109,17 @@ api.get("/catalog", async (c) => {
 
 api.post("/regions/:id/install", admin, async (c) => {
   const b = await body(c).catch(() => ({}) as Record<string, unknown>);
-  const languages = Array.isArray(b.languages) ? b.languages.filter((l): l is string => typeof l === "string" && /^[a-z]{2,3}$/.test(l)) : undefined;
-  const houseNumbers = typeof b.houseNumbers === "boolean" ? b.houseNumbers : undefined;
-  return c.json(await enqueue(idOf(c), c.get("user").id, { languages, houseNumbers }), 201);
+  const languages = Array.isArray(b.languages)
+    ? b.languages.filter(
+        (l): l is string => typeof l === "string" && /^[a-z]{2,3}$/.test(l),
+      )
+    : undefined;
+  const houseNumbers =
+    typeof b.houseNumbers === "boolean" ? b.houseNumbers : undefined;
+  return c.json(
+    await enqueue(idOf(c), c.get("user").id, { languages, houseNumbers }),
+    201,
+  );
 });
 
 api.patch("/regions/:id", admin, async (c) => {
@@ -100,7 +137,13 @@ api.delete("/regions/:id", admin, async (c) => {
 api.get("/jobs", async (c) => {
   const jobs = await sql`SELECT * FROM jobs ORDER BY id DESC LIMIT 50`;
   const live = liveProgress();
-  return c.json(jobs.map((j) => (live && j.id === String(live.id) ? { ...j, progress: live.progress ?? j.progress } : j)));
+  return c.json(
+    jobs.map((j) =>
+      live && j.id === String(live.id)
+        ? { ...j, progress: live.progress ?? j.progress }
+        : j,
+    ),
+  );
 });
 
 api.post("/jobs/:id/cancel", admin, async (c) => {
@@ -113,7 +156,9 @@ api.post("/jobs/:id/cancel", admin, async (c) => {
 const KEY_COLUMNS = sql`id, name, prefix, scopes, rate_per_minute, daily_quota, origins, ips, expires_at, disabled, created_by, created_at, last_used_at`;
 
 api.get("/keys", async (c) => {
-  const keys = await sql<(ApiKey & { requestsToday: number; requests30d: number })[]>`
+  const keys = await sql<
+    (ApiKey & { requestsToday: number; requests30d: number })[]
+  >`
     SELECT ${KEY_COLUMNS},
       (SELECT coalesce(sum(requests), 0)::int FROM api_usage u WHERE u.key_id = k.id AND u.day = current_date) AS requests_today,
       (SELECT coalesce(sum(requests), 0)::int FROM api_usage u WHERE u.key_id = k.id AND u.day > current_date - 30) AS requests_30d
@@ -128,24 +173,46 @@ function keyFields(b: Record<string, unknown>) {
     if (!out.name) throw bad("Give the key a name");
   }
   if (b.scopes !== undefined) {
-    if (!Array.isArray(b.scopes) || !b.scopes.every((s) => (ENDPOINTS as readonly unknown[]).includes(s))) throw bad("Unknown endpoint in scopes");
+    if (
+      !Array.isArray(b.scopes) ||
+      !b.scopes.every((s) => (ENDPOINTS as readonly unknown[]).includes(s))
+    )
+      throw bad("Unknown endpoint in scopes");
     out.scopes = [...new Set(b.scopes as string[])];
   }
-  for (const [k, max] of [["ratePerMinute", 1_000_000], ["dailyQuota", 100_000_000]] as const) {
+  for (const [k, max] of [
+    ["ratePerMinute", 1_000_000],
+    ["dailyQuota", 100_000_000],
+  ] as const) {
     if (b[k] === undefined) continue;
     if (b[k] === null || b[k] === "") out[k] = null;
     else {
       const n = Number(b[k]);
-      if (!Number.isInteger(n) || n < 1 || n > max) throw bad(`${k === "ratePerMinute" ? "Requests per minute" : "Daily quota"} should be between 1 and ${max}`);
+      if (!Number.isInteger(n) || n < 1 || n > max)
+        throw bad(
+          `${k === "ratePerMinute" ? "Requests per minute" : "Daily quota"} should be between 1 and ${max}`,
+        );
       out[k] = n;
     }
   }
   if (b.origins !== undefined) {
-    if (!Array.isArray(b.origins) || !b.origins.every((o) => typeof o === "string" && /^https?:\/\/[^/\s]+$/.test(o))) throw bad("Websites look like https://example.com");
+    if (
+      !Array.isArray(b.origins) ||
+      !b.origins.every(
+        (o) => typeof o === "string" && /^https?:\/\/[^/\s]+$/.test(o),
+      )
+    )
+      throw bad("Websites look like https://example.com");
     out.origins = [...new Set(b.origins as string[])];
   }
   if (b.ips !== undefined) {
-    if (!Array.isArray(b.ips) || !b.ips.every((ip) => typeof ip === "string" && /^[0-9a-fA-F:.]{3,45}$/.test(ip))) throw bad("IP addresses aren't valid");
+    if (
+      !Array.isArray(b.ips) ||
+      !b.ips.every(
+        (ip) => typeof ip === "string" && /^[0-9a-fA-F:.]{3,45}$/.test(ip),
+      )
+    )
+      throw bad("IP addresses aren't valid");
     out.ips = [...new Set(b.ips as string[])];
   }
   if (b.expiresAt !== undefined) {
@@ -179,10 +246,21 @@ api.post("/keys", admin, async (c) => {
 
 api.patch("/keys/:id", admin, async (c) => {
   const f = keyFields(await body(c));
-  const columns: Record<string, string> = { name: "name", scopes: "scopes", ratePerMinute: "rate_per_minute", dailyQuota: "daily_quota", origins: "origins", ips: "ips", expiresAt: "expires_at", disabled: "disabled" };
-  for (const [k, v] of Object.entries(f)) await sql`UPDATE api_keys SET ${sql(columns[k])} = ${v as never} WHERE id = ${idOf(c)}`;
+  const columns: Record<string, string> = {
+    name: "name",
+    scopes: "scopes",
+    ratePerMinute: "rate_per_minute",
+    dailyQuota: "daily_quota",
+    origins: "origins",
+    ips: "ips",
+    expiresAt: "expires_at",
+    disabled: "disabled",
+  };
+  for (const [k, v] of Object.entries(f))
+    await sql`UPDATE api_keys SET ${sql(columns[k])} = ${v as never} WHERE id = ${idOf(c)}`;
   forgetKeys();
-  const [row] = await sql`SELECT ${KEY_COLUMNS} FROM api_keys WHERE id = ${idOf(c)}`;
+  const [row] =
+    await sql`SELECT ${KEY_COLUMNS} FROM api_keys WHERE id = ${idOf(c)}`;
   if (!row) throw new HttpError(404, "This key doesn't exist any more");
   return c.json(row);
 });
@@ -197,7 +275,9 @@ api.delete("/keys/:id", admin, async (c) => {
 
 api.get("/settings", (c) => c.json(settings()));
 
-api.patch("/settings/:section", admin, async (c) => c.json(await updateSettings(c.req.param("section") ?? "", await body(c))));
+api.patch("/settings/:section", admin, async (c) =>
+  c.json(await updateSettings(c.req.param("section") ?? "", await body(c))),
+);
 
 // ---------- Custom places, the response cache ----------
 
@@ -221,17 +301,35 @@ api.get("/try/:mode", async (c) => {
   if (mode === "reverse") {
     const lat = Number(c.req.query("lat"));
     const lon = Number(c.req.query("lon"));
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw bad("lat and lon are required");
-    hits = await reverse(lat, lon, { radius: c.req.query("radius") ? Number(c.req.query("radius")) : undefined, viewer: "all" });
+    if (!Number.isFinite(lat) || !Number.isFinite(lon))
+      throw bad("lat and lon are required");
+    hits = await reverse(lat, lon, {
+      radius: c.req.query("radius") ? Number(c.req.query("radius")) : undefined,
+      viewer: "all",
+    });
   } else if (mode === "autocomplete" || mode === "search") {
     const q = c.req.query("q")?.trim();
     if (!q) return c.json({ results: [], ms: 0 });
     const lat = Number(c.req.query("lat"));
     const lon = Number(c.req.query("lon"));
-    const near = c.req.query("lat") && Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : undefined;
-    hits = await find(q, { near, limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined, viewer: "all" }, mode === "autocomplete");
+    const near =
+      c.req.query("lat") && Number.isFinite(lat) && Number.isFinite(lon)
+        ? { lat, lon }
+        : undefined;
+    hits = await find(
+      q,
+      {
+        near,
+        limit: c.req.query("limit") ? Number(c.req.query("limit")) : undefined,
+        viewer: "all",
+      },
+      mode === "autocomplete",
+    );
   } else throw new HttpError(404, "Not found");
-  return c.json({ results: toResults(hits, lang), ms: Math.round((performance.now() - started) * 10) / 10 });
+  return c.json({
+    results: toResults(hits, lang),
+    ms: Math.round((performance.now() - started) * 10) / 10,
+  });
 });
 
 // ---------- Profile ----------
@@ -239,12 +337,15 @@ api.get("/try/:mode", async (c) => {
 api.patch("/profile", async (c) => {
   const user = c.get("user");
   const b = await body(c);
-  if (b.name !== undefined) await sql`UPDATE users SET name = ${str(b.name, 100)} WHERE id = ${user.id}`;
+  if (b.name !== undefined)
+    await sql`UPDATE users SET name = ${str(b.name, 100)} WHERE id = ${user.id}`;
   if (b.email !== undefined) {
     const email = str(b.email, 255).toLowerCase();
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad("That email doesn't look right");
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+      throw bad("That email doesn't look right");
     if (email) {
-      const [taken] = await sql`SELECT 1 FROM users WHERE lower(email) = ${email} AND id <> ${user.id}`;
+      const [taken] =
+        await sql`SELECT 1 FROM users WHERE lower(email) = ${email} AND id <> ${user.id}`;
       if (taken) throw new HttpError(409, "Another account uses that email");
     }
     await sql`UPDATE users SET email = ${email || null} WHERE id = ${user.id}`;
@@ -257,8 +358,11 @@ api.post("/profile/delete-account", async (c) => {
   const b = await body(c);
   if (str(b.confirm) !== user.id) throw bad("Type your username to confirm");
   if (user.role === "admin") {
-    const [{ count }] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM users WHERE role = 'admin' AND id <> ${user.id}`;
-    if (count === 0) throw bad("You're the only admin. Make someone else an admin first.");
+    const [{ count }] = await sql<
+      { count: number }[]
+    >`SELECT count(*)::int AS count FROM users WHERE role = 'admin' AND id <> ${user.id}`;
+    if (count === 0)
+      throw bad("You're the only admin. Make someone else an admin first.");
   }
   await sql`DELETE FROM users WHERE id = ${user.id}`;
   return c.json({ ok: true });
@@ -268,14 +372,38 @@ api.post("/profile/delete-account", async (c) => {
 
 api.get("/sessions", async (c) => {
   const current = c.get("session").id;
-  const rows = await sql<{ id: string; method: string; userAgent: string; ip: string; createdAt: Date; lastSeenAt: Date }[]>`
+  const rows = await sql<
+    {
+      id: string;
+      method: string;
+      userAgent: string;
+      ip: string;
+      createdAt: Date;
+      lastSeenAt: Date;
+    }[]
+  >`
     SELECT id, method, user_agent, ip, created_at, last_seen_at FROM sessions
     WHERE user_id = ${c.get("user").id} AND expires_at > now() ORDER BY last_seen_at DESC`;
-  return c.json(rows.map((r) => ({ ...r, id: sha256(r.id).slice(0, 24), current: r.id === current, revocable: r.id !== current && canRevoke(c.get("session").createdAt.getTime(), r.createdAt.getTime()) })));
+  return c.json(
+    rows.map((r) => ({
+      ...r,
+      id: sha256(r.id).slice(0, 24),
+      current: r.id === current,
+      revocable:
+        r.id !== current &&
+        canRevoke(c.get("session").createdAt.getTime(), r.createdAt.getTime()),
+    })),
+  );
 });
 
 /** How long this device stays signed in without activity. */
-api.get("/session-duration", (c) => c.json({ days: c.get("session").idleDays, choices: DURATIONS, maxDays: SESSION_MAX_DAYS }));
+api.get("/session-duration", (c) =>
+  c.json({
+    days: c.get("session").idleDays,
+    choices: DURATIONS,
+    maxDays: SESSION_MAX_DAYS,
+  }),
+);
 
 api.patch("/session-duration", async (c) => {
   const { days } = await body(c);
@@ -288,9 +416,15 @@ api.patch("/session-duration", async (c) => {
 
 api.delete("/sessions/:id", async (c) => {
   const user = c.get("user");
-  const rows = await sql<{ id: string; createdAt: Date }[]>`SELECT id, created_at FROM sessions WHERE user_id = ${user.id}`;
+  const rows = await sql<
+    { id: string; createdAt: Date }[]
+  >`SELECT id, created_at FROM sessions WHERE user_id = ${user.id}`;
   const target = rows.find((r) => sha256(r.id).slice(0, 24) === idOf(c));
-  if (target && !canRevoke(c.get("session").createdAt.getTime(), target.createdAt.getTime())) throw new HttpError(403, TOO_RECENT);
+  if (
+    target &&
+    !canRevoke(c.get("session").createdAt.getTime(), target.createdAt.getTime())
+  )
+    throw new HttpError(403, TOO_RECENT);
   if (target) await sql`DELETE FROM sessions WHERE id = ${target.id}`;
   return c.json({ ok: true });
 });
@@ -298,8 +432,12 @@ api.delete("/sessions/:id", async (c) => {
 api.post("/sessions/revoke-others", async (c) => {
   const { id, createdAt } = c.get("session");
   // Only the sessions this one may sign out (see canRevoke).
-  const rows = await sql<{ id: string; createdAt: Date }[]>`SELECT id, created_at FROM sessions WHERE user_id = ${c.get("user").id} AND id <> ${id}`;
-  for (const r of rows) if (canRevoke(createdAt.getTime(), r.createdAt.getTime())) await sql`DELETE FROM sessions WHERE id = ${r.id}`;
+  const rows = await sql<
+    { id: string; createdAt: Date }[]
+  >`SELECT id, created_at FROM sessions WHERE user_id = ${c.get("user").id} AND id <> ${id}`;
+  for (const r of rows)
+    if (canRevoke(createdAt.getTime(), r.createdAt.getTime()))
+      await sql`DELETE FROM sessions WHERE id = ${r.id}`;
   return c.json({ ok: true });
 });
 
@@ -307,7 +445,9 @@ api.post("/sessions/revoke-others", async (c) => {
 
 api.get("/server", (c) =>
   c.json({
-    oidc: oidc ? { name: oidc.name, adminGroups: oidc.adminGroups.length > 0 } : null,
+    oidc: oidc
+      ? { name: oidc.name, adminGroups: oidc.adminGroups.length > 0 }
+      : null,
     version: APP_VERSION,
     importWorkers: IMPORT_WORKERS,
     publicUrl: new URL(c.req.url).origin,
@@ -315,7 +455,15 @@ api.get("/server", (c) =>
 );
 
 api.get("/updates", async (c) => {
-  if (!UPDATE_CHECK) return c.json({ current: APP_VERSION, latest: null, available: false, releasesUrl: RELEASES_URL, checkedAt: null, disabled: true });
+  if (!UPDATE_CHECK)
+    return c.json({
+      current: APP_VERSION,
+      latest: null,
+      available: false,
+      releasesUrl: RELEASES_URL,
+      checkedAt: null,
+      disabled: true,
+    });
   const refresh = c.req.query("refresh") === "1";
   if (refresh) rateLimit(c, "update-check", 10, 60 * 60_000);
   return c.json(await updateStatus(refresh));
@@ -323,22 +471,27 @@ api.get("/updates", async (c) => {
 
 // ---------- Users (admins) ----------
 
-const GROUP_MANAGED = "Admins come from your identity provider's groups: add or remove them there.";
+const GROUP_MANAGED =
+  "Admins come from your identity provider's groups: add or remove them there.";
 const groupManaged = () => !!oidc && oidc.adminGroups.length > 0;
 
 const users = new Hono<AppEnv>();
 users.use("*", requireAdmin);
 
 users.get("/", async (c) =>
-  c.json(await sql`SELECT id, name, email, role, (oidc_sub IS NOT NULL) AS sso_linked, created_at, last_seen_at FROM users ORDER BY created_at`),
+  c.json(
+    await sql`SELECT id, name, email, role, (oidc_sub IS NOT NULL) AS sso_linked, created_at, last_seen_at FROM users ORDER BY created_at`,
+  ),
 );
 
 users.post("/", async (c) => {
   const b = await body(c);
   const id = str(b.username, 63);
   const email = str(b.email, 255).toLowerCase() || null;
-  if (!USERNAME.test(id)) throw bad("Usernames use letters, numbers, dots, dashes and underscores.");
-  const [taken] = await sql`SELECT 1 FROM users WHERE lower(id) = lower(${id}) OR (${email}::text IS NOT NULL AND lower(email) = ${email})`;
+  if (!USERNAME.test(id))
+    throw bad("Usernames use letters, numbers, dots, dashes and underscores.");
+  const [taken] =
+    await sql`SELECT 1 FROM users WHERE lower(id) = lower(${id}) OR (${email}::text IS NOT NULL AND lower(email) = ${email})`;
   if (taken) throw new HttpError(409, "That username or email is taken");
   const role = b.role === undefined ? "user" : b.role;
   if (!isRole(role)) throw bad("Pick a role: user or admin");
@@ -364,7 +517,8 @@ users.patch("/:id", async (c) => {
 
 users.delete("/:id", async (c) => {
   const id = idOf(c);
-  if (id === c.get("user").id) throw bad("Delete your own account from your profile");
+  if (id === c.get("user").id)
+    throw bad("Delete your own account from your profile");
   await sql`DELETE FROM users WHERE id = ${id}`;
   return c.json({ ok: true });
 });

@@ -2,14 +2,13 @@
 // the map with their time and raw JSON. Goes through /api/app/try, so it works whatever the API's
 // key settings are.
 
+import { invalidate, CopyButton, useToast, Code, Crosshair, EyeOff, MapPin, Search } from "@paulbayfield/ui";
+import { Flags } from "./Flags";
 import { useEffect, useRef, useState } from "react";
 import { api, query, type GeoResult, type ServiceSettings } from "../lib/api";
 import { useApp } from "../lib/app";
-import { invalidate } from "../lib/hooks";
 import { useSettings } from "../lib/settings";
 import { MapCanvas, maplibregl, type MapInstance } from "./MapCanvas";
-import { CopyButton, Flags, useToast } from "./common";
-import { Code, Crosshair, EyeOff, MapPin, Search } from "./icons";
 
 type Mode = "autocomplete" | "search" | "reverse";
 

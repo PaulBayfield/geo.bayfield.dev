@@ -1,18 +1,16 @@
 // Regions: the map (installed in colour, click a country to pick it), the catalog of dumps grouped by
 // continent, and the installed regions with their size, date and automatic updates.
 
+import { invalidate, useApi, ConfirmDialog, Spinner, useToast, Download, RefreshCw, Search, Trash, X, Switch } from "@paulbayfield/ui";
+import { Flags } from "./Flags";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GeoJSONSource } from "maplibre-gl";
 import { api, type CatalogRegion, type Region, type ServiceSettings } from "../lib/api";
 import { useApp } from "../lib/app";
 import { boundsOf, loadCountryShapes, regionCovers, type CountryShapes } from "../lib/countries";
 import { isoByName } from "../lib/flags";
-import { invalidate, useApi } from "../lib/hooks";
 import { useSettings } from "../lib/settings";
-import { ConfirmDialog, Flags, Spinner, useToast } from "./common";
 import { MapCanvas, type MapInstance } from "./MapCanvas";
-import { Download, RefreshCw, Search, Trash, X } from "./icons";
-import { Switch } from "./settings/common";
 
 type Status = "installed" | "busy" | "available";
 
@@ -399,7 +397,7 @@ function RegionCard({
           <>
             <dt>{t("installed")}</dt>
             <dd>
-              {f.bytes(installed.bytes)} · {installed.importedAt ? f.relative(installed.importedAt, t) : ""}
+              {f.bytes(installed.bytes)} · {installed.importedAt ? f.relative(installed.importedAt) : ""}
             </dd>
           </>
         ) : (

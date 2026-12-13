@@ -1,12 +1,8 @@
+import { invalidate, useApi, ConfirmDialog, Dropdown, useToast, Check, ExternalLink, MoreHorizontal, PageHeader, Row } from "@paulbayfield/ui";
 import { useState } from "react";
 import { ROLES, api, type AdminUser } from "../../lib/api";
 import { useApp } from "../../lib/app";
-import { invalidate, useApi } from "../../lib/hooks";
 import { useSettings } from "../../lib/settings";
-import type { UpdateCheck } from "../../lib/updates";
-import { ConfirmDialog, Dropdown, useToast } from "../common";
-import { Check, ExternalLink, MoreHorizontal } from "../icons";
-import { PageHeader, Row } from "./common";
 
 export function UsersPage() {
   const { t, f } = useSettings();
@@ -49,7 +45,7 @@ export function UsersPage() {
                   {!u.ssoLinked && <span className="badge" title={t("pendingHint")}>{t("pending")}</span>}
                 </span>
                 <span className="small muted">
-                  {u.email ?? "—"} · {u.lastSeenAt ? t("lastSeen", { when: f.relative(u.lastSeenAt, t) }) : t("neverSeen")}
+                  {u.email ?? "—"} · {u.lastSeenAt ? t("lastSeen", { when: f.relative(u.lastSeenAt) }) : t("neverSeen")}
                 </span>
               </div>
               {u.id !== me.id && (
@@ -116,74 +112,15 @@ export function UsersPage() {
   );
 }
 
-/** The version, whether a newer one is out, and where to find the source. */
-export function AboutPage({ updates }: { updates: UpdateCheck }) {
-  const { t, f } = useSettings();
-  const { server } = useApp();
-  const { status, checking, error, check } = updates;
-  const version = status?.current ?? (server?.version && server.version !== "dev" ? server.version : __APP_VERSION__);
-  const latest = status?.available ? status.latest : null;
-
-  const hint = status?.disabled
-    ? t("updateCheckOff")
-    : checking
-      ? t("checkingUpdates")
-      : latest
-        ? t("updateAvailable", { version: latest.version })
-        : error
-          ? t("updateCheckFailed")
-          : status?.latest
-            ? t("upToDate")
-            : t("noReleases");
-
+/** GeoPol's rows on the shared About page. */
+export function AboutRows() {
+  const { t } = useSettings();
   return (
-    <>
-      <PageHeader title={t("about")} />
-      <section className="settings-rows">
-        <Row label={t("appName")} hint={t("aboutText")}>
-          <span className="muted small tabular">{t("version", { version })}</span>
-        </Row>
-        <Row
-          label={t("updates")}
-          hint={
-            <>
-              {hint}
-              {latest && <> {t("updateHowTo")}</>}
-              {!latest && status?.checkedAt && !checking && !status.disabled && <> · {t("lastChecked", { when: f.relative(status.checkedAt, t) })}</>}
-            </>
-          }
-        >
-          {latest ? (
-            <a className="primary-button" href={latest.url} target="_blank" rel="noreferrer">
-              {t("whatsNew")}
-            </a>
-          ) : (
-            !status?.disabled && (
-              <button className="text-button" disabled={checking} onClick={() => void check()}>
-                {t("checkForUpdates")}
-              </button>
-            )
-          )}
-        </Row>
-        <Row label={t("allVersions")}>
-          <a className="text-button" href={status?.releasesUrl ?? "https://github.com/PaulBayfield/geo.bayfield.dev/releases"} target="_blank" rel="noreferrer">
-            <ExternalLink size={14} />
-            {t("releaseNotes")}
-          </a>
-        </Row>
-        <Row label={t("mapData")} hint={t("mapDataText")}>
-          <a className="text-button" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
-            <ExternalLink size={14} />
-            OpenStreetMap
-          </a>
-        </Row>
-        <Row label={t("sourceCode")}>
-          <a className="text-button" href="https://github.com/PaulBayfield/geo.bayfield.dev" target="_blank" rel="noreferrer">
-            <ExternalLink size={14} />
-            GitHub
-          </a>
-        </Row>
-      </section>
-    </>
+    <Row label={t("mapData")} hint={t("mapDataText")}>
+      <a className="text-button" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+        <ExternalLink size={14} />
+        OpenStreetMap
+      </a>
+    </Row>
   );
 }

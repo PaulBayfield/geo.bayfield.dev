@@ -389,10 +389,8 @@ const en = {
   signOutEverywhere: "Sign out everywhere",
   deleteUser: "Delete user",
   deleteUserConfirm: "Deletes {name}'s dashboard account.",
-  newUser: "New user",
   newUserHint:
     "They sign in with {name}: the account is claimed by the first sign-in with this email or username.",
-  userCreated: "User created",
   version: "Version {version}",
   updateShort: "Update available",
   aboutText:
@@ -912,10 +910,8 @@ const fr: Record<StringKey, string> = {
   signOutEverywhere: "Déconnecter partout",
   deleteUser: "Supprimer l'utilisateur",
   deleteUserConfirm: "Supprime le compte de {name}.",
-  newUser: "Nouvel utilisateur",
   newUserHint:
     "La personne se connecte avec {name} : le compte est associé à la première connexion avec cet e-mail ou ce nom d'utilisateur.",
-  userCreated: "Utilisateur créé",
   version: "Version {version}",
   updateShort: "Mise à jour disponible",
   aboutText:

@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { ROLES, api, type AdminUser, type Role } from "../../lib/api";
+import { ROLES, api, type AdminUser } from "../../lib/api";
 import { useApp } from "../../lib/app";
 import { invalidate, useApi } from "../../lib/hooks";
 import { useSettings } from "../../lib/settings";
 import type { UpdateCheck } from "../../lib/updates";
-import { ConfirmDialog, Dialog, Dropdown, useToast } from "../common";
-import { Check, ExternalLink, MoreHorizontal, Plus } from "../icons";
+import { ConfirmDialog, Dropdown, useToast } from "../common";
+import { Check, ExternalLink, MoreHorizontal } from "../icons";
 import { PageHeader, Row } from "./common";
 
 export function UsersPage() {
@@ -15,7 +15,6 @@ export function UsersPage() {
   /** Admin rights follow the provider's groups: the page can't grant or remove them. */
   const groupAdmins = !!server?.oidc?.adminGroups;
   const users = useApi<AdminUser[]>("/app/admin/users");
-  const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<AdminUser | null>(null);
   const reload = () => {
     invalidate("/app/admin/users");
@@ -99,12 +98,7 @@ export function UsersPage() {
             </div>
           ))}
         </div>
-        <button className="text-button" style={{ marginTop: 10 }} onClick={() => setCreating(true)}>
-          <Plus size={14} />
-          {t("newUser")}
-        </button>
       </section>
-      {creating && <NewUserDialog onClose={() => setCreating(false)} onCreated={reload} />}
       {deleting && (
         <ConfirmDialog
           title={t("deleteUser")}
@@ -119,71 +113,6 @@ export function UsersPage() {
         />
       )}
     </>
-  );
-}
-
-function NewUserDialog({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const { t } = useSettings();
-  const { server } = useApp();
-  const toast = useToast();
-  const [form, setForm] = useState<{ username: string; name: string; email: string; role: Role }>({ username: "", name: "", email: "", role: "user" });
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
-  return (
-    <Dialog title={t("newUser")} onClose={onClose}>
-      <form
-        className="dialog-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError(null);
-          try {
-            await api("/app/admin/users", { body: form });
-            onCreated();
-            toast(t("userCreated"));
-            onClose();
-          } catch (err) {
-            setError((err as Error).message);
-            setBusy(false);
-          }
-        }}
-      >
-        <label className="field">
-          {t("username")}
-          <input className="text-field" value={form.username} onChange={(e) => set({ username: e.target.value })} autoFocus required />
-        </label>
-        <label className="field">
-          {t("displayName")}
-          <input className="text-field" value={form.name} onChange={(e) => set({ name: e.target.value })} />
-        </label>
-        <label className="field">
-          {t("emailLabel")}
-          <input className="text-field" type="email" value={form.email} onChange={(e) => set({ email: e.target.value })} />
-        </label>
-        <p className="dialog-text">{t("newUserHint", { name: server?.oidc?.name ?? "SSO" })}</p>
-        <label className="field">
-          {t("role")}
-          <select value={form.role} onChange={(e) => set({ role: e.target.value as Role })}>
-            {ROLES.filter((role) => role !== "admin" || !server?.oidc?.adminGroups).map((role) => (
-              <option key={role} value={role}>
-                {t(`role_${role}`)}
-              </option>
-            ))}
-          </select>
-          <span className="small muted">{t(`roleHint_${form.role}`)}</span>
-        </label>
-        {error && <p className="error-text">{error}</p>}
-        <div className="dialog-actions">
-          <button type="button" className="text-button" onClick={onClose}>
-            {t("cancel")}
-          </button>
-          <button className="primary-button" disabled={busy}>
-            {t("create")}
-          </button>
-        </div>
-      </form>
-    </Dialog>
   );
 }
 

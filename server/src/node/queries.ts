@@ -175,14 +175,14 @@ export async function exact(q: ExactQuery): Promise<Hit[]> {
   /** Stage 2 over a shortlist from stage 1. */
   const rescore = (shortlistSql: Fragment) => sql<Hit[]>`
     SELECT *, base + ${prefixBonus(allNames)} AS score FROM (${shortlistSql}) s
-    ORDER BY score DESC LIMIT ${limit * 3}`;
+    ORDER BY score DESC, osm_id::bigint, osm_type LIMIT ${limit * 3}`;
 
   const [top, tail] = await Promise.all([
     rescore(sql`
       SELECT ${FEATURE_FIELDS}, ${base} AS base
       FROM features, to_tsquery('simple', ${tsquery}) query
       WHERE importance >= ${TOP_IMPORTANCE} AND search @@ query ${filters}
-      ORDER BY ${cheap} DESC LIMIT ${shortlist}`),
+      ORDER BY ${cheap} DESC, features.osm_id, features.osm_type LIMIT ${shortlist}`),
     short && !near
       ? Promise.resolve([] as Hit[])
       : rescore(sql`
@@ -192,7 +192,7 @@ export async function exact(q: ExactQuery): Promise<Hit[]> {
         WHERE importance < ${TOP_IMPORTANCE} AND search @@ query ${filters} ${short ? around : sql``}
         LIMIT ${TAIL_CANDIDATES}
       ) candidates
-      ORDER BY ${cheap} DESC LIMIT ${shortlist}`),
+      ORDER BY ${cheap} DESC, candidates.osm_id, candidates.osm_type LIMIT ${shortlist}`),
   ]);
   return [...top, ...tail];
 }
@@ -205,7 +205,7 @@ export async function houses(q: HousesQuery): Promise<Hit[]> {
     JOIN unnest(${q.streets.map((s) => s.name)}::text[], ${q.streets.map((s) => s.city ?? "")}::text[]) WITH ORDINALITY AS s(name, city, rank)
       ON geo_norm(a.street) = geo_norm(s.name) AND a.city IS NOT DISTINCT FROM nullif(s.city, '')
     WHERE a.housenumber ILIKE ${q.housenumber + "%"}
-    ORDER BY s.rank, length(a.housenumber), a.housenumber
+    ORDER BY s.rank, length(a.housenumber), a.housenumber, a.osm_id, a.osm_type
     LIMIT ${q.limit}`;
 }
 
@@ -227,7 +227,7 @@ export async function fuzzy(q: FuzzyQuery): Promise<Hit[]> {
       SELECT ${FEATURE_FIELDS}, ${fuzzyScore} AS score, similarity(geo_norm(name), ${phrase}) AS sim
       FROM features
       WHERE importance >= ${TOP_IMPORTANCE} AND geo_norm(name) % ${phrase} ${filters}
-      ORDER BY score DESC
+      ORDER BY score DESC, features.osm_id, features.osm_type
       LIMIT ${limit}`;
   return sql
     .begin(async (tx) => {
@@ -236,7 +236,7 @@ export async function fuzzy(q: FuzzyQuery): Promise<Hit[]> {
         SELECT ${FEATURE_FIELDS}, ${fuzzyScore} AS score
         FROM features
         WHERE importance < ${TOP_IMPORTANCE} AND geo_norm(name) % ${phrase} ${filters}
-        ORDER BY score DESC
+        ORDER BY score DESC, features.osm_id, features.osm_type
         LIMIT ${limit}`;
     })
     .catch(() => [] as Hit[]);
@@ -257,28 +257,28 @@ export async function reverse(q: ReverseQuery): Promise<ReverseParts> {
       SELECT * FROM (
         SELECT ${ADDRESS_FIELDS}, ST_Distance(a.centroid::geography, ${pt}::geography) AS distance
         FROM addresses a ORDER BY a.centroid <-> ${pt} LIMIT 5
-      ) x WHERE distance <= ${radius} ORDER BY distance LIMIT 1`
+      ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     want("house")
       ? sql<Hit[]>`
       SELECT * FROM (
         SELECT ${FEATURE_FIELDS}, ST_Distance(centroid::geography, ${pt}::geography) AS distance
         FROM features WHERE layer = 'house' AND (housenumber IS NOT NULL OR region = ${CUSTOM_REGION}) ORDER BY centroid <-> ${pt} LIMIT 5
-      ) x WHERE distance <= ${radius} ORDER BY distance LIMIT 1`
+      ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     want("street")
       ? sql<Hit[]>`
       SELECT * FROM (
         SELECT ${FEATURE_FIELDS}, ST_Distance(geom::geography, ${pt}::geography) AS distance
         FROM features WHERE layer = 'street' AND geom IS NOT NULL ORDER BY geom <-> ${pt} LIMIT 10
-      ) x WHERE distance <= ${radius} ORDER BY distance LIMIT 1`
+      ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     areaLayers.length
       ? sql<Hit[]>`
       SELECT ${FEATURE_FIELDS}, 0 AS distance, ST_Area(geom) AS area
       FROM features
       WHERE layer = ANY(${areaLayers}) AND geom && ${pt} AND ST_Intersects(geom, ${pt})
-      ORDER BY array_position(ARRAY['locality', 'district', 'city', 'county', 'state', 'country'], layer), ST_Area(geom)`
+      ORDER BY array_position(ARRAY['locality', 'district', 'city', 'county', 'state', 'country'], layer), ST_Area(geom), features.osm_id, features.osm_type`
       : Promise.resolve([] as Hit[]),
   ]);
   return { houses, pois, streets, areas };

@@ -96,14 +96,22 @@ function allowed(h: Hit, viewer: Viewer = null): boolean {
 
 // ---------- Merging the nodes' answers ----------
 
-const byScore = (a: Hit, b: Hit) => (b.score ?? 0) - (a.score ?? 0);
-const byDistance = (a: Hit, b: Hit) => (a.distance ?? 0) - (b.distance ?? 0);
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/**
+ * Ties, broken the same way everywhere (the nodes' SQL does too): by OSM id, as a number, then type.
+ * So equal scores come out in the same order whichever server holds the places.
+ */
+const byOsm = (a: Hit, b: Hit) => a.osmId.length - b.osmId.length || byText(a.osmId, b.osmId) || byText(a.osmType, b.osmType);
+const byScore = (a: Hit, b: Hit) => (b.score ?? 0) - (a.score ?? 0) || byOsm(a, b);
+const byDistance = (a: Hit, b: Hit) => (a.distance ?? 0) - (b.distance ?? 0) || byOsm(a, b);
 /** House numbers: their street's rank, then the shortest number ("16" before "16a"). */
 const byStreet = (a: Hit, b: Hit) =>
-  (a.streetRank ?? 0) - (b.streetRank ?? 0) || (a.housenumber ?? "").length - (b.housenumber ?? "").length || byText(a.housenumber ?? "", b.housenumber ?? "");
+  (a.streetRank ?? 0) - (b.streetRank ?? 0) ||
+  (a.housenumber ?? "").length - (b.housenumber ?? "").length ||
+  byText(a.housenumber ?? "", b.housenumber ?? "") ||
+  byOsm(a, b);
 /** Areas: the smallest layer first, then the smallest area. */
-const byArea = (a: Hit, b: Hit) => CONTAINING_LAYERS.indexOf(a.layer) - CONTAINING_LAYERS.indexOf(b.layer) || (a.area ?? 0) - (b.area ?? 0);
+const byArea = (a: Hit, b: Hit) => CONTAINING_LAYERS.indexOf(a.layer) - CONTAINING_LAYERS.indexOf(b.layer) || (a.area ?? 0) - (b.area ?? 0) || byOsm(a, b);
 
 /**
  * Lists from several nodes, each in order already, as one list in that order. One list stays as the

@@ -10,6 +10,7 @@ const SHORTCUTS: [keys: string[], label: StringKey][] = [
   [["4"], "customPlaces"],
   [["5"], "apiKeys"],
   [["6"], "docs"],
+  [["7"], "nodes"],
   [["N"], "scNewKey"],
   [["R"], "refresh"],
   [["Ctrl", "B"], "scSidebar"],

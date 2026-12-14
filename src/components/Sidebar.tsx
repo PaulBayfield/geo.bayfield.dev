@@ -6,7 +6,7 @@ import type { Page } from "../lib/router";
 import { useSettings } from "../lib/settings";
 import type { StringKey } from "../lib/i18n";
 import { Flags } from "./common";
-import { BookOpen, Crosshair, Gauge, Globe, Key, MapPin, PanelLeft, Search } from "./icons";
+import { BookOpen, Crosshair, Gauge, Globe, Key, MapPin, PanelLeft, Search, Share } from "./icons";
 
 const MIN_W = 200;
 const MAX_W = 480;
@@ -19,13 +19,16 @@ export const NAV: { page: Page; label: StringKey; icon: ReactNode; key: string }
   { page: "places", label: "customPlaces", icon: <MapPin />, key: "4" },
   { page: "keys", label: "apiKeys", icon: <Key />, key: "5" },
   { page: "docs", label: "docs", icon: <BookOpen />, key: "6" },
+  { page: "nodes", label: "nodes", icon: <Share />, key: "7" },
 ];
 
 /** Same layout as Calendar's and Notes' sidebars: toggle and search on top, then the pages and the regions. */
 export function Sidebar() {
   const { t, f, settings } = useSettings();
   const { route, navigate, toggleSidebar, openSearch, jobs } = useApp();
-  const regions = useApi<Region[]>("/app/regions", true).data;
+  // A region held by several servers (docs/distributed.md) is listed once, with the size of all its copies.
+  const rows = useApi<Region[]>("/app/regions", true).data;
+  const regions = rows && [...rows.reduce((m, r) => m.set(r.id, m.has(r.id) ? { ...m.get(r.id)!, bytes: m.get(r.id)!.bytes + r.bytes } : r), new Map<string, Region>()).values()];
   const busy = new Set((jobs ?? []).filter((j) => j.status === "running" || j.status === "queued").map((j) => j.region));
 
   return (

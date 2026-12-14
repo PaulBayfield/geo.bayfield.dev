@@ -14,7 +14,7 @@ import type { Progress } from "../import/run.ts";
 import type { ExactQuery, FuzzyQuery, Hit, HousesQuery, ReverseParts, ReverseQuery } from "../node/queries.ts";
 
 /** Changes when a message changes shape: the core refuses a node speaking another version. */
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 
 /** TLS options both sides use: post-quantum key agreement and signatures only. */
 export const PQ_TLS = {
@@ -85,6 +85,8 @@ export interface Hello {
   countries: { code: string; names: Record<string, string> }[];
   /** The imports it ran since it started (the latest few), so the core learns how they ended. */
   jobs: JobReport[];
+  /** An invite code's secret: lets a node the core doesn't know yet in (Settings → registration). */
+  invite?: string;
 }
 
 export type NodeStatus = "pending" | "active" | "suspended";

@@ -27,6 +27,7 @@ import {
   type Trace,
 } from "./geocode.ts";
 import { servedRegions } from "./routing.ts";
+import { communityAnswers } from "./federation/server.ts";
 import { bad, HttpError } from "./http.ts";
 import { FORMATS, settings, type Endpoint, type Format } from "./settings.ts";
 
@@ -269,5 +270,7 @@ geo.get("/v1/status", async (c) => {
       ? ["autocomplete", "search", "reverse", "photon"]
       : a.requireKeyFor,
     regions,
+    // Some regions may be answered by servers other people run (docs/distributed.md).
+    communityNodes: communityAnswers(),
   });
 });

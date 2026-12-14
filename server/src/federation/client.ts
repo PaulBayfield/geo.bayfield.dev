@@ -105,7 +105,7 @@ export async function startClient() {
         };
         void holdings().then(
           (h) => {
-            link.send({ t: "hello", protocol: PROTOCOL, version: APP_VERSION, name: cfg.name, contact: cfg.contact, ...h, jobs: recentJobs() });
+            link.send({ t: "hello", protocol: PROTOCOL, version: APP_VERSION, name: cfg.name, contact: cfg.contact, ...h, jobs: recentJobs(), invite: cfg.invite || undefined });
             reportTo((r) => link.send({ t: "job", ...r }));
           },
           (e) => {

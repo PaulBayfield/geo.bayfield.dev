@@ -17,6 +17,7 @@ import { RegionsPage } from "./components/RegionsPage";
 import { PlaygroundPage } from "./components/PlaygroundPage";
 import { KeysPage } from "./components/KeysPage";
 import { DocsPage } from "./components/DocsPage";
+import { NodesPage } from "./components/NodesPage";
 import { PlacesPage } from "./components/PlacesPage";
 import { Plus } from "./components/icons";
 
@@ -169,7 +170,7 @@ function Shell({ me, setMe, router, onSignedOut }: { me: Me; setMe: (me: Me) => 
       else if (k === "/") setSearchOpen(true);
       else if (k === ".") togglePanel();
       else if (k === "r" && r.name === "overview") refreshLive();
-      else if (/^[1-6]$/.test(k)) router.navigate({ name: PAGES[Number(k) - 1] });
+      else if (/^[1-7]$/.test(k)) router.navigate({ name: PAGES[Number(k) - 1] });
       else if (k === "n" && admin && r.name === "places") setCreatingPlace(true);
       else if (k === "n" && admin) {
         router.navigate({ name: "keys" });
@@ -181,7 +182,7 @@ function Shell({ me, setMe, router, onSignedOut }: { me: Me; setMe: (me: Me) => 
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const titles = { overview: t("overview"), regions: t("regions"), playground: t("playground"), places: t("customPlaces"), keys: t("apiKeys"), docs: t("docs") };
+  const titles = { overview: t("overview"), regions: t("regions"), playground: t("playground"), places: t("customPlaces"), keys: t("apiKeys"), docs: t("docs"), nodes: t("nodes") };
   const actions =
     r.name === "keys" && admin ? (
       <button className="text-button" title={`${t("newKey")} (N)`} onClick={() => setCreatingKey(true)}>
@@ -215,6 +216,7 @@ function Shell({ me, setMe, router, onSignedOut }: { me: Me; setMe: (me: Me) => 
             {r.name === "places" && <PlacesPage creating={creatingPlace} setCreating={setCreatingPlace} />}
             {r.name === "keys" && <KeysPage creating={creatingKey} setCreating={setCreatingKey} />}
             {r.name === "docs" && <DocsPage />}
+            {r.name === "nodes" && <NodesPage />}
           </div>
         </main>
         {panelVisible && <ActivityPanel />}

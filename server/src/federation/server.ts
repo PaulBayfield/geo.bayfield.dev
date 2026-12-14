@@ -9,13 +9,15 @@
 
 import { randomBytes } from "node:crypto";
 import tls from "node:tls";
-import { FEDERATION_PORT, NODE_TIMEOUT_MS, PUBLIC_URL } from "../config.ts";
+import { FEDERATION_ADDRESS, FEDERATION_PORT, NODE_TIMEOUT_MS, PUBLIC_URL } from "../config.ts";
 import { sql } from "../db.ts";
 import { clearCache } from "../cache.ts";
 import { HttpError } from "../http.ts";
 import { loadCountries } from "../geocode.ts";
 import { NodeUnavailable, type Backend } from "../backend.ts";
 import { dropHolder, setHolder, type Holder } from "../routing.ts";
+import { settings } from "../settings.ts";
+import { useInvite } from "./invites.ts";
 import type { Hit, ReverseParts } from "../node/queries.ts";
 import { Link } from "./link.ts";
 import { checkPostQuantum, fingerprint, ownIdentity, pem } from "./pki.ts";
@@ -63,9 +65,37 @@ export type NodeRow = {
   approvedAt: Date | null;
   approvedBy: string | null;
   lastSeenAt: Date | null;
+  disabledRegions: string[];
+  inviteId: string | null;
 };
 
-const COLUMNS = sql`id, name, fingerprint, kind, status, contact, version, protocol, capacity, regions, address, created_at, approved_at, approved_by, last_seen_at`;
+const COLUMNS = sql`id, name, fingerprint, kind, status, contact, version, protocol, capacity, regions, address, created_at, approved_at, approved_by, last_seen_at, disabled_regions, invite_id`;
+
+/** Active nodes run by someone else (kind public). */
+let community = new Set<string>();
+
+/** Whether answers may come from someone else's server: a community node is active and connected. */
+export const communityAnswers = () => [...community].some((id) => connected.get(id)?.status === "active");
+
+/** Regions an admin chose not to take from a node, by node (Nodes page). */
+let disabled = new Map<string, Set<string>>();
+
+/** Makes a node the holder of the regions it reports, but those an admin turned off. */
+const serve = (id: string, name: string, regions: HeldRegion[]) =>
+  setHolder(holder(id, name), regions.filter((r) => !disabled.get(id)?.has(r.id)));
+
+/** New nodes (not known yet) per address in the last hour: beyond NEW_PER_HOUR, refused. */
+const newcomers = new Map<string, number[]>();
+const NEW_PER_HOUR = 10;
+
+function tooManyNewcomers(address: string) {
+  const now = Date.now();
+  const recent = (newcomers.get(address) ?? []).filter((t) => t > now - 3_600_000);
+  recent.push(now);
+  newcomers.set(address, recent);
+  if (newcomers.size > 10_000) for (const [a, times] of newcomers) if (times.every((t) => t <= now - 3_600_000)) newcomers.delete(a);
+  return recent.length > NEW_PER_HOUR;
+}
 
 interface Connection {
   link: Link;
@@ -95,11 +125,13 @@ const holder = (id: string, name: string): Holder => ({
  * or (not connected) what they last said. The others hold nothing.
  */
 async function loadActive() {
-  const rows = await sql<{ id: string; name: string; regions: HeldRegion[] }[]>`
-    SELECT id, name, regions FROM nodes WHERE status = 'active' ORDER BY created_at`;
+  const rows = await sql<{ id: string; name: string; kind: string; regions: HeldRegion[]; disabledRegions: string[] }[]>`
+    SELECT id, name, kind, regions, disabled_regions FROM nodes WHERE status = 'active' ORDER BY created_at`;
   const next = new Map(rows.map((r) => [r.id, r.name]));
+  community = new Set(rows.filter((r) => r.kind === "public").map((r) => r.id));
+  disabled = new Map(rows.map((r) => [r.id, new Set(r.disabledRegions)]));
   for (const id of active.keys()) if (!next.has(id)) dropHolder(id);
-  for (const r of rows) setHolder(holder(r.id, r.name), connected.get(r.id)?.hello.regions ?? r.regions);
+  for (const r of rows) serve(r.id, r.name, connected.get(r.id)?.hello.regions ?? r.regions);
   active = next;
 }
 
@@ -205,6 +237,7 @@ function cleanHello(h: Hello): Hello {
       })),
     countries: Array.isArray(h.countries) ? h.countries.slice(0, 400) : [],
     jobs: Array.isArray(h.jobs) ? h.jobs.slice(0, 50).map(cleanReport).filter((j) => j !== null) : [],
+    invite: text(h.invite, 100) || undefined,
   };
 }
 
@@ -259,12 +292,25 @@ async function accept(socket: tls.TLSSocket) {
   let [row] = await sql<NodeRow[]>`SELECT ${COLUMNS} FROM nodes WHERE fingerprint = ${fp}`;
   if (row?.status === "revoked") return refuse("This node was revoked");
   if (!row) {
+    // A node seen for the first time (Settings → registration).
+    const registration = settings().nodes.registration;
+    if (registration === "closed") return refuse("This core doesn't accept new nodes");
+    if (tooManyNewcomers(socket.remoteAddress ?? "")) return refuse("Too many new nodes from this address: try again later");
     const [{ pending }] = await sql<{ pending: number }[]>`SELECT count(*)::int AS pending FROM nodes WHERE status = 'pending'`;
-    if (pending >= MAX_PENDING) return refuse("Too many nodes are waiting for approval: try again later");
+    const invite = hello.invite ? await useInvite(hello.invite) : null;
+    if (hello.invite && !invite) return refuse("This invite code isn't valid: it was used, it expired or it was deleted");
+    if (!invite && registration === "invite") return refuse("This core accepts new nodes by invitation only: ask its admin for an invite code (NODE_INVITE)");
+    // Your own server (an "own" invite) is let in at once; others wait for an admin.
+    const own = invite?.kind === "own";
+    if (!own && pending >= MAX_PENDING) return refuse("Too many nodes are waiting for approval: try again later");
     [row] = await sql<NodeRow[]>`
-      INSERT INTO nodes (id, name, fingerprint, certificate) VALUES (${`n_${randomBytes(5).toString("hex")}`}, ${hello.name}, ${fp}, ${certificate})
+      INSERT INTO nodes (id, name, fingerprint, certificate, kind, status, approved_at, approved_by, invite_id)
+      VALUES (${`n_${randomBytes(5).toString("hex")}`}, ${hello.name}, ${fp}, ${certificate}, ${own ? "own" : "public"}, ${own ? "active" : "pending"},
+        ${own ? new Date() : null}, ${own ? invite.createdBy : null}, ${invite?.id ?? null})
       RETURNING ${COLUMNS}`;
-    console.log(`New node "${hello.name}" (${row.id}) from ${socket.remoteAddress}, waiting for approval`);
+    if (invite) await sql`UPDATE node_invites SET used_by = ${row.id} WHERE id = ${invite.id}`;
+    console.log(`New node "${hello.name}" (${row.id}) from ${socket.remoteAddress}${invite ? ` with invite ${invite.id}` : ""}${own ? ", active" : ", waiting for approval"}`);
+    if (own) await loadActive();
   }
   if (link.closed) return;
   const id = row.id;
@@ -294,7 +340,7 @@ async function accept(socket: tls.TLSSocket) {
   link.send({ t: "welcome", status, id });
   if (status === "active") {
     active.set(id, hello.name);
-    setHolder(holder(id, hello.name), hello.regions);
+    serve(id, hello.name, hello.regions);
     console.log(`Node "${hello.name}" (${id}) connected: ${hello.regions.map((r) => r.id).join(", ") || "no regions"}`);
     await adoptCountries(hello.countries);
     clearCache();
@@ -350,7 +396,7 @@ export async function applyHoldings(id: string, holdings: Holdings) {
   await sql`UPDATE nodes SET capacity = ${sql.json(fresh.capacity as never)}, regions = ${sql.json(fresh.regions as never)}, last_seen_at = now() WHERE id = ${id}`;
   if (changed) {
     console.log(`Node "${fresh.name}" (${id}) now holds: ${fresh.regions.map((r) => r.id).join(", ") || "no regions"}`);
-    setHolder(holder(id, fresh.name), fresh.regions);
+    serve(id, fresh.name, fresh.regions);
     await adoptCountries(fresh.countries);
     clearCache();
   }
@@ -373,17 +419,30 @@ export async function listNodes() {
   return {
     enabled: FEDERATION_PORT !== null,
     port: FEDERATION_PORT,
+    address: FEDERATION_ADDRESS,
     fingerprint: coreFingerprint,
-    nodes: rows.map((r) => ({ ...r, connected: connected.has(r.id), connectedSince: connected.get(r.id)?.since ?? null })),
+    protocol: PROTOCOL,
+    nodes: rows.map((r) => ({
+      ...r,
+      // What it holds now (connected), or said last.
+      regions: connected.get(r.id)?.hello.regions ?? r.regions,
+      connected: connected.has(r.id),
+      connectedSince: connected.get(r.id)?.since ?? null,
+      latencyMs: latency.get(r.id) ?? null,
+    })),
   };
 }
 
-export async function updateNode(id: string, changes: { status?: NodeRow["status"]; kind?: NodeRow["kind"] }, by: string) {
+export async function updateNode(
+  id: string,
+  changes: { status?: NodeRow["status"]; kind?: NodeRow["kind"]; disabledRegions?: string[] },
+  by: string,
+) {
   const [row] = await sql<NodeRow[]>`SELECT ${COLUMNS} FROM nodes WHERE id = ${id}`;
   if (!row) throw new HttpError(404, "No such node");
   const status = changes.status ?? row.status;
   await sql`
-    UPDATE nodes SET status = ${status}, kind = ${changes.kind ?? row.kind},
+    UPDATE nodes SET status = ${status}, kind = ${changes.kind ?? row.kind}, disabled_regions = ${changes.disabledRegions ?? row.disabledRegions},
       approved_at = ${status === "active" && row.status !== "active" ? sql`now()` : sql`approved_at`},
       approved_by = ${status === "active" && row.status !== "active" ? by : row.approvedBy}
     WHERE id = ${id}`;

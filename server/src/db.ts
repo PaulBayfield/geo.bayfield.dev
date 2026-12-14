@@ -286,6 +286,22 @@ const MIGRATIONS: string[] = [
   /* imports run on the server they're for: this one (null) or a node */ `
   ALTER TABLE jobs ADD COLUMN node_id text;
   `,
+  /* nodes join with invite codes; an admin picks which of a node's regions it serves */ `
+  -- An invite code is shown once; only the SHA-256 of its secret is kept. One use each.
+  CREATE TABLE node_invites (
+    id text PRIMARY KEY,
+    secret_hash text NOT NULL UNIQUE,
+    kind text NOT NULL DEFAULT 'public' CHECK (kind IN ('own', 'public')),
+    note text NOT NULL DEFAULT '',
+    created_by text REFERENCES users(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    used_at timestamptz,
+    used_by text
+  );
+  ALTER TABLE nodes ADD COLUMN disabled_regions text[] NOT NULL DEFAULT '{}';
+  ALTER TABLE nodes ADD COLUMN invite_id text;
+  `,
 ];
 
 export async function migrate() {

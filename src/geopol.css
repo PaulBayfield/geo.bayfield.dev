@@ -1231,3 +1231,72 @@ code,
   margin-left: 6px;
   vertical-align: 1px;
 }
+
+/* ---------- Nodes ---------- */
+
+.nodes-page section + section {
+  margin-top: 28px;
+}
+
+.nodes-fingerprint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  word-break: break-all;
+}
+
+.node-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.node-card-head {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.node-card-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.node-card-head .mono {
+  word-break: break-all;
+}
+
+.node-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.node-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted, #999);
+  opacity: 0.5;
+}
+
+.node-dot.on {
+  background: #2bb39a;
+  opacity: 1;
+}
+
+.with-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}

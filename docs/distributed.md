@@ -230,7 +230,7 @@ Each step ships on its own; steps 1–4 already split regions across your own se
    region was served the moment its job showed done; cancelling on the node dropped its tables; a
    node restarted mid-import ended its job as interrupted (and dropped the tables at start); a core
    restarted mid-import picked the job up again and saw it finish.
-5. **Registration.** Pending, approve, revoke; invite codes or open registration; the Nodes page.
+5. **Registration.** *Mostly done* (invite codes, open/invite/closed registration, per-address limit, the Nodes page, regions served per node, `communityNodes` in `/v1/status`). Left: test closed registration and the page in a browser.
 6. **Trust score.** Answer checks, availability and latency, probes, agreement between holders,
    freshness, automatic suspension, the score in the dashboard.
 7. **Docs and status.** Holders per region in `/v1/status`; community nodes in the API docs.

@@ -145,18 +145,61 @@ export interface Region {
   serverStatus: "active" | "suspended";
 }
 
+/** A region as a node reports it. */
+export interface NodeRegion {
+  id: string;
+  name: string;
+  dumpDate: string | null;
+  features: number;
+  addresses: number;
+  bytes?: number;
+  countries: string[];
+}
+
 /** A node, as /app/nodes lists it (docs/distributed.md). */
 export interface NodeInfo {
   id: string;
   name: string;
+  fingerprint: string;
+  kind: "own" | "public";
   status: "pending" | "active" | "suspended" | "revoked";
-  connected: boolean;
+  contact: string;
+  version: string;
+  protocol: number;
   capacity: { cpus?: number; memoryBytes?: number; databaseBytes?: number };
+  regions: NodeRegion[];
+  /** Regions an admin chose not to serve from it. */
+  disabledRegions: string[];
+  address: string;
+  createdAt: string;
+  approvedAt: string | null;
+  lastSeenAt: string | null;
+  connected: boolean;
+  connectedSince: string | null;
+  latencyMs: number | null;
 }
 
 export interface NodesList {
+  /** FEDERATION_PORT is set. */
   enabled: boolean;
+  port: number | null;
+  /** Where nodes reach the core (written into invite codes). */
+  address: string | null;
+  fingerprint: string | null;
+  protocol: number;
   nodes: NodeInfo[];
+}
+
+/** An invite code for a new node: shown once, when made. */
+export interface NodeInvite {
+  id: string;
+  kind: "own" | "public";
+  note: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+  usedBy: string | null;
+  code?: string;
 }
 
 /** A region that can be installed (GraphHopper's Photon dumps). */
@@ -258,6 +301,7 @@ export interface ServiceSettings {
   /** Results never returned: OSM ids ("N123", "X4" for a custom place) and name patterns ("*test*"). */
   blocklist: { ids: string[]; names: string[] };
   cache: { enabled: boolean; ttlSeconds: number; maxEntries: number };
+  nodes: { maxAgeDays: number; spread: boolean; registration: "open" | "invite" | "closed" };
 }
 
 export interface CacheStats {

@@ -1,8 +1,8 @@
 # Distributed GeoPol: a core and nodes
 
-**Status:** steps 1 to 5 are done (see Steps): regions can be spread across your own servers and
-other people's, installed on any of them from the dashboard; nodes join with invite codes. The trust score
-and the rest are to come.
+**Status:** steps 1 to 6 are done (see Steps): regions spread across your own servers and other
+people's, installed from the dashboard; nodes join with invite codes and earn a trust score. The docs
+and read replicas are to come.
 
 One server can't always hold every region: the imported data and its indexes take a lot of disk, and
 answering takes CPU and memory. This plan spreads regions across several servers ("nodes") behind one
@@ -148,26 +148,37 @@ Responses say which data answered: `X-GeoPol-Data: europe-belgium=2026-12-06, eu
 
 ## Trust score
 
-0–100, for every node. Own nodes start at 100, public nodes at 50 (probation).
+0–100, for every node (`trust/`), computed every 10 minutes from the last 7 days. A part with too
+little measured (under an hour connected, 50 answers or 16 probes) counts as the node's starting
+point: 100 for your own nodes, 50 for community ones (probation).
 
-| Part | Measured by |
-|---|---|
-| Availability | Heartbeats and request success over 7 days |
-| Speed | p95 latency against a target (e.g. 150 ms) |
-| Valid answers | Share passing checks: schema, size, coordinates inside the region's coverage, clean text |
-| Probes | Known questions with known answers (below) |
-| Agreement | Holders of the same region asked the same probe: OSM ids in both dumps should match in name and position; differences explained by the dump dates are allowed |
-| Freshness | Dump date and row counts against the GraphHopper catalog |
-| History | How long the node has been around |
+| Part | Weight | Measured by |
+|---|---|---|
+| Availability | 30 | Connected while active (checked every 10 s), and answers that didn't fail or time out: the worse of the two; 100 from 99%, 0 at 80% |
+| Speed | 15 | 95th percentile of its answer times: 100 up to 150 ms, 0 from 2 s |
+| Valid answers | 20 | Answers passing the checks: places inside the region they say (its boxes, padded 0.5°) and one that was asked about, valid coordinates and OSM ids, clean text, no more places than asked for. Each 1% failing costs 10 points; a failing answer is also thrown away, and the query goes to another holder |
+| Probes | 20 | Known places asked about (below): 100 from 90% right, 0 at 50% |
+| Freshness | 10 | Its regions' dumps against the catalog's newest: 100 within 14 days, 0 at 90 |
+| History | 5 | Time since it was approved: 100 after 30 days |
 
-**Probes**: when a region is imported, the core can read the same dump once as a stream and keep a few
-hundred random places (OSM id, name, coordinates: about 100 KB a region; the dump itself isn't kept).
-It then asks holders "search this name" and "reverse at this point" and checks the OSM id that comes
-back. On by default for public nodes.
+A serious fault isn't averaged away: the score is at most the worst of availability, valid answers
+and probes, plus 35. A node down half the time, or passing under half its probes, ends below 40.
 
-Effects: below 70, a warning and `near` rounded; below 40, suspended automatically (its regions not
-served by it) and the admins told; each region size has a minimum score to host it (a node on
-probation gets small regions). The dashboard shows each node's score, its parts and history.
+**Probes**: up to 200 per region, half addresses, half points halfway along streets (not vertices:
+a vertex is often a junction, where another street is just as near). They come from a copy we trust:
+this server's database, else one of your own nodes' (`sample`), else, for a region only community
+nodes hold, the dump itself, read once as a stream and not kept (Malta: 5 s). Picked again after
+30 days. Every 15 minutes each active node is asked about 8 probes of one of its regions, in turns:
+"what's within 30 m of this point" (a reverse), passed if the place is there (same OSM id, or the
+same house number or street name within 2 m). Checked: against a correct copy, 799 of 800 probes
+pass; against one 100 m off, 3 of 200.
+
+Effects, on community nodes: below 70, `near` is rounded to 0.1° (about 10 km) in what it's sent;
+a region over 100,000 places needs 50, over a million 70 (bigger ones aren't served from it, and
+the Nodes page says so); below 40, once 6 hours have been measured, it's suspended, with the reason
+on the Nodes page (an admin resuming it clears it). Your own nodes are only warned (in the log, and a
+yellow score on the page): suspending your own server for being down would keep it out once fixed.
+The Nodes page shows each node's score, its parts, and its last 30 days.
 
 ## Public nodes
 
@@ -196,8 +207,8 @@ community node is active and connected; the API docs will say so too (step 7).
 - Holders: in memory (`routing.ts`), from this server's `regions` and each active node's last report
   (`nodes.regions`), with each region's countries and coverage boxes. *Done.* A `region_holders` table
   may come with step 4, for imports in progress.
-- `region_probes`: the probe places per region.
-- `node_scores`: the daily history of each part of the score.
+- `region_probes`: the probe places per region; `node_stats`: what's measured per node and day, with the
+  day's score; `nodes.score`, `score_parts`, `status_reason`. *Done.*
 - `jobs`: gains `node_id`. *Done.*
 - `countries`: merged from what nodes report.
 - `node_invites`: invite codes (the hash of their secret); `nodes.disabled_regions`, `nodes.invite_id`. *Done.*
@@ -247,8 +258,13 @@ Each step ships on its own; steps 1–4 already split regions across your own se
    connected community node, false once suspended; closed registration refusing even a valid code;
    open registration taking a node without one; a region turned off on a node leaving `/v1/status`.
    The page itself was type-checked and built, not seen in a browser.
-6. **Trust score.** Answer checks, availability and latency, probes, agreement between holders,
-   freshness, automatic suspension, the score in the dashboard.
+6. **Trust score.** *Done.* `trust/`: counts per node and day (`node_stats`), answer checks, probes
+   (`region_probes`, the `sample` operation, protocol 5), the score and its effects, the Nodes page's
+   score, parts and history. Checked: the checks against crafted bad answers (outside the region, a
+   region not asked, bad coordinates or ids, control characters, too many); probes against a correct
+   and a shifted copy; each probe source; scores for healthy, slow, flaky and dishonest nodes; live, a
+   round of 8 probes passed and the score computed; a node made community saw `near` rounded; with
+   a day of 25% uptime it was suspended, its region no longer served, the reason shown.
 7. **Docs and status.** Holders per region in `/v1/status`; community nodes in the API docs.
 8. **Optional: read replicas inside a node**, for your own nodes only, when one region gets more
    requests than a machine can answer. The node reads `DATABASE_READ_URLS` and spreads its reads over

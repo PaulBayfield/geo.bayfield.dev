@@ -21,6 +21,7 @@ import { loadSettings } from "../settings.ts";
 import { loadRestrictions } from "../places.ts";
 import { resumeJobs, startScheduler } from "../import/jobs.ts";
 import { startFederation } from "../federation/server.ts";
+import { startTrust } from "../trust/score.ts";
 import { refreshLocal } from "../routing.ts";
 
 await migrate();
@@ -127,6 +128,8 @@ setInterval(() => void flushUsage().catch((e) => console.warn("Usage flush faile
 await resumeJobs();
 startScheduler();
 const coreFingerprint = FEDERATION_PORT ? await startFederation() : null;
+// Nodes' trust scores: what's measured, probes, the score (docs/distributed.md).
+if (FEDERATION_PORT) startTrust();
 
 serve({ fetch: app.fetch, port: PORT }, ({ port }) => {
   console.log(`GeoPol on http://localhost:${port} (public URL ${PUBLIC_URL})`);

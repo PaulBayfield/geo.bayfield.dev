@@ -11,10 +11,11 @@
 //   core → node   ping       every 10 s; the node answers pong. Either side hearing nothing for 35 s closes.
 
 import type { Progress } from "../import/run.ts";
+import type { Probe } from "../node/sample.ts";
 import type { ExactQuery, FuzzyQuery, Hit, HousesQuery, ReverseParts, ReverseQuery } from "../node/queries.ts";
 
 /** Changes when a message changes shape: the core refuses a node speaking another version. */
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 /** TLS options both sides use: post-quantum key agreement and signatures only. */
 export const PQ_TLS = {
@@ -105,9 +106,11 @@ export interface Operations {
   cancel: [{ id: number }, { ok: true }];
   remove: [{ region: string }, Holdings];
   configure: [{ region: string; autoUpdate: boolean }, Holdings];
+  /** Places picked at random from a region, to ask other holders about (trust score probes). */
+  sample: [{ region: string; n: number }, Probe[]];
 }
 
 export type Holdings = Pick<Hello, "capacity" | "regions" | "countries">;
 
 export type Operation = keyof Operations;
-export const OPERATIONS: Operation[] = ["exact", "houses", "fuzzy", "reverse", "status", "import", "cancel", "remove", "configure"];
+export const OPERATIONS: Operation[] = ["exact", "houses", "fuzzy", "reverse", "status", "import", "cancel", "remove", "configure", "sample"];

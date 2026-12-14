@@ -302,6 +302,36 @@ const MIGRATIONS: string[] = [
   ALTER TABLE nodes ADD COLUMN disabled_regions text[] NOT NULL DEFAULT '{}';
   ALTER TABLE nodes ADD COLUMN invite_id text;
   `,
+  /* each node's trust score (docs/distributed.md): what's measured, per day; the score and its parts;
+     the probes, known places to ask about, per region */ `
+  CREATE TABLE node_stats (
+    node_id text NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    day date NOT NULL DEFAULT current_date,
+    requests integer NOT NULL DEFAULT 0,
+    failures integer NOT NULL DEFAULT 0,
+    invalid integer NOT NULL DEFAULT 0,
+    -- Answer times: how many under 25, 50, 100, 150, 250, 500, 1000, 2000 ms, and over.
+    latency integer[] NOT NULL DEFAULT '{0,0,0,0,0,0,0,0,0}',
+    up_seconds integer NOT NULL DEFAULT 0,
+    expected_seconds integer NOT NULL DEFAULT 0,
+    probes_ok integer NOT NULL DEFAULT 0,
+    probes_failed integer NOT NULL DEFAULT 0,
+    -- The day's last score.
+    score integer,
+    PRIMARY KEY (node_id, day)
+  );
+  ALTER TABLE nodes ADD COLUMN score integer;
+  ALTER TABLE nodes ADD COLUMN score_parts jsonb NOT NULL DEFAULT '{}';
+  ALTER TABLE nodes ADD COLUMN status_reason text;
+  CREATE TABLE region_probes (
+    region text PRIMARY KEY,
+    -- Where they come from: this server's copy, one of your own nodes', or the dump itself.
+    source text NOT NULL,
+    dump_date timestamptz,
+    probes jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  `,
 ];
 
 export async function migrate() {

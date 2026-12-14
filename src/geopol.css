@@ -1300,3 +1300,57 @@ code,
   align-items: center;
   gap: 10px;
 }
+
+.trust {
+  display: flex;
+  gap: 18px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.trust-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 4px 18px;
+  flex: 1;
+  min-width: 260px;
+}
+
+.trust-part {
+  display: grid;
+  grid-template-columns: 96px 1fr 28px;
+  align-items: center;
+  gap: 8px;
+}
+
+.trust-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.trust-bar > span {
+  display: block;
+  height: 100%;
+  background: #2bb39a;
+}
+
+.trust-bar > span.warn {
+  background: #e8a33d;
+}
+
+.trust-bar > span.unknown {
+  background: transparent;
+}
+
+.trust-history polyline {
+  fill: none;
+  stroke: #2383e2;
+  stroke-width: 1.5;
+}
+
+.trust-history .trust-line {
+  stroke: var(--border);
+  stroke-dasharray: 3 3;
+}

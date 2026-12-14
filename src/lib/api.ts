@@ -177,7 +177,19 @@ export interface NodeInfo {
   connected: boolean;
   connectedSince: string | null;
   latencyMs: number | null;
+  /** Trust score, 0–100 (null: not scored yet), its parts (null: nothing measured), and why the score
+   * changed its status, if it did. */
+  score: number | null;
+  scoreParts: Partial<Record<TrustPart, number | null>>;
+  statusReason: string | null;
+  /** Daily scores, last 30 days. */
+  history: { day: string; score: number }[];
+  /** Regions too big for its score (community nodes): not served for now. */
+  tooBig: string[];
 }
+
+export const TRUST_PARTS = ["availability", "speed", "valid", "probes", "freshness", "history"] as const;
+export type TrustPart = (typeof TRUST_PARTS)[number];
 
 export interface NodesList {
   /** FEDERATION_PORT is set. */

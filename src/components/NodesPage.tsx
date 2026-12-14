@@ -4,7 +4,7 @@
 // forget, with the regions each serves.
 
 import { useState } from "react";
-import { api, type NodeInfo, type NodeInvite, type NodesList, type ServiceSettings } from "../lib/api";
+import { api, TRUST_PARTS, type NodeInfo, type NodeInvite, type NodesList, type ServiceSettings } from "../lib/api";
 import { useApp } from "../lib/app";
 import { invalidate, useApi } from "../lib/hooks";
 import { useSettings } from "../lib/settings";
@@ -267,6 +267,11 @@ function NodeCard({
             {n.name}
             <span className={`badge ${statusClass}`}>{t(`nodeStatus_${n.status}`)}</span>
             <span className="badge">{t(n.kind === "own" ? "kindOwn" : "kindPublic")}</span>
+            {n.score !== null && n.status !== "pending" && (
+              <span className={`badge ${n.score >= 70 ? "good" : "warn"}`} title={t("trustScore")}>
+                {t("trustScoreShort", { n: n.score })}
+              </span>
+            )}
           </h3>
           <div className="small muted">
             {[n.address, n.version && `v${n.version}`, n.contact, n.connected ? t("connectedSince", { time: f.relative(n.connectedSince!, t) }) : n.lastSeenAt && t("nodeLastSeen", { time: f.relative(n.lastSeenAt, t) })]
@@ -274,6 +279,7 @@ function NodeCard({
               .join(" · ")}
           </div>
           <div className="small muted mono">{n.fingerprint}</div>
+          {n.statusReason && <div className="small error-text">{n.statusReason}</div>}
         </div>
         {admin && (
           <div className="node-actions">
@@ -308,6 +314,7 @@ function NodeCard({
           </div>
         )}
       </div>
+      {n.status !== "pending" && <TrustParts node={n} />}
       <dl className="facts">
         <dt>{t("capacity")}</dt>
         <dd>
@@ -340,13 +347,51 @@ function NodeCard({
               >
                 <Flags codes={r.countries} max={2} size={11} count={false} />
                 {r.name}
-                {off.has(r.id) && <span className="muted"> · {t("notServed")}</span>}
+                {off.has(r.id) ? (
+                  <span className="muted"> · {t("notServed")}</span>
+                ) : (
+                  n.tooBig.includes(r.id) && <span className="muted"> · {t("tooBigForScore")}</span>
+                )}
               </button>
             ))}
           </div>
         </>
       ) : (
         <p className="small muted">{t("nodeHoldsNothing")}</p>
+      )}
+    </div>
+  );
+}
+
+/** The score's parts as bars, and its last 30 days. */
+function TrustParts({ node: n }: { node: NodeInfo }) {
+  const { t } = useSettings();
+  if (n.score === null) return <p className="small muted">{t("notScoredYet")}</p>;
+  const h = n.history;
+  const w = 120;
+  const points = h.map((d, i) => `${h.length > 1 ? (i * w) / (h.length - 1) : w / 2},${24 - (d.score * 22) / 100}`).join(" ");
+  return (
+    <div className="trust">
+      <div className="trust-parts">
+        {TRUST_PARTS.map((p) => {
+          const v = n.scoreParts[p];
+          return (
+            <div key={p} className="trust-part" title={t(`trust_${p}Hint`)}>
+              <span className="small">{t(`trust_${p}`)}</span>
+              <span className="trust-bar">
+                <span className={v === null || v === undefined ? "unknown" : v >= 70 ? "good" : "warn"} style={{ width: `${v ?? 100}%` }} />
+              </span>
+              <span className="small muted tabular">{v ?? "—"}</span>
+            </div>
+          );
+        })}
+      </div>
+      {h.length > 0 && (
+        <svg className="trust-history" width={w} height={26} viewBox={`0 0 ${w} 26`} role="img" aria-label={t("scoreHistory")}>
+          <title>{h.map((d) => `${d.day}: ${d.score}`).join("\n")}</title>
+          <line x1={0} x2={w} y1={24 - 0.7 * 22} y2={24 - 0.7 * 22} className="trust-line" />
+          <polyline points={points} />
+        </svg>
       )}
     </div>
   );

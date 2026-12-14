@@ -7,6 +7,7 @@ import tls from "node:tls";
 import { APP_VERSION, nodeConfig } from "../config.ts";
 import * as queries from "../node/queries.ts";
 import { holdings } from "../node/holdings.ts";
+import { sampleRegion } from "../node/sample.ts";
 import { cancelImport, configure, recentJobs, removeHeld, reportTo, startImport } from "../node/imports.ts";
 import { Link } from "./link.ts";
 import { fingerprint, ownIdentity, pem } from "./pki.ts";
@@ -35,6 +36,10 @@ const answer = (op: Operation, body: never): Promise<unknown> => {
       return Promise.resolve(cancelImport((body as Operations["cancel"][0]).id));
     case "remove":
       return removeHeld((body as Operations["remove"][0]).region);
+    case "sample": {
+      const b = body as Operations["sample"][0];
+      return sampleRegion(String(b.region), Number(b.n));
+    }
     case "configure": {
       const b = body as Operations["configure"][0];
       return configure(b.region, b.autoUpdate);

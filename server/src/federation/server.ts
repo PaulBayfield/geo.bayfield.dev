@@ -20,6 +20,8 @@ import { settings } from "../settings.ts";
 import { useInvite } from "./invites.ts";
 import type { Hit, ReverseParts } from "../node/queries.ts";
 import { Link } from "./link.ts";
+import * as stats from "../trust/stats.ts";
+import { badHits } from "../trust/checks.ts";
 import { checkPostQuantum, fingerprint, ownIdentity, pem } from "./pki.ts";
 import {
   HELLO_MS,
@@ -66,10 +68,13 @@ export type NodeRow = {
   approvedBy: string | null;
   lastSeenAt: Date | null;
   disabledRegions: string[];
+  score: number | null;
+  scoreParts: Record<string, number | null>;
+  statusReason: string | null;
   inviteId: string | null;
 };
 
-const COLUMNS = sql`id, name, fingerprint, kind, status, contact, version, protocol, capacity, regions, address, created_at, approved_at, approved_by, last_seen_at, disabled_regions, invite_id`;
+const COLUMNS = sql`id, name, fingerprint, kind, status, contact, version, protocol, capacity, regions, address, created_at, approved_at, approved_by, last_seen_at, disabled_regions, invite_id, score, score_parts, status_reason`;
 
 /** Active nodes run by someone else (kind public). */
 let community = new Set<string>();
@@ -82,7 +87,41 @@ let disabled = new Map<string, Set<string>>();
 
 /** Makes a node the holder of the regions it reports, but those an admin turned off. */
 const serve = (id: string, name: string, regions: HeldRegion[]) =>
-  setHolder(holder(id, name), regions.filter((r) => !disabled.get(id)?.has(r.id)));
+  setHolder(holder(id, name), regions.filter((r) => !disabled.get(id)?.has(r.id) && trustedFor(id, r)));
+
+/**
+ * The score a community node needs to serve a region, by its size: anyone small ones, a node on
+ * probation (50) up to a million places, a node with a good record (70) any (docs/distributed.md).
+ */
+export const scoreNeeded = (features: number) => (features > 1_000_000 ? 70 : features > 100_000 ? 50 : 0);
+const START_PUBLIC = 50;
+const trustedFor = (id: string, r: HeldRegion) => !community.has(id) || (scores.get(id) ?? START_PUBLIC) >= scoreNeeded(r.features);
+
+/** Scores of nodes, from trust/score.ts (none yet: not scored). */
+const scores = new Map<string, number>();
+
+/** A node's new score: kept, and its regions served (or not) by their size against it. */
+export async function setScore(id: string, score: number) {
+  const before = scores.get(id);
+  scores.set(id, score);
+  if (community.has(id) && before !== score) await loadActive();
+}
+
+export interface ProbeTarget {
+  id: string;
+  name: string;
+  kind: "own" | "public";
+  regions: HeldRegion[];
+}
+
+/** The nodes to probe: active and connected, with what they hold (served or not). */
+export const probeTargets = (): ProbeTarget[] =>
+  [...connected]
+    .filter(([, c]) => c.status === "active")
+    .map(([id, c]) => ({ id, name: c.hello.name, kind: community.has(id) ? ("public" as const) : ("own" as const), regions: c.hello.regions }));
+
+/** Active nodes, connected or not (trust/score.ts counts the minutes they should have been). */
+export const activeNodes = () => [...active.keys()].map((id) => ({ id, connected: connected.get(id)?.status === "active" }));
 
 /** New nodes (not known yet) per address in the last hour: beyond NEW_PER_HOUR, refused. */
 const newcomers = new Map<string, number[]>();
@@ -153,37 +192,58 @@ const unavailable = (id: string, why: string) => {
   return new NodeUnavailable(why);
 };
 
-const isHits = (v: unknown): v is Hit[] => Array.isArray(v) && v.every((h) => h && typeof h === "object" && !Array.isArray(h));
 
 function remote(id: string): Backend {
+  /** Asks the node; counts the answer (or the failure) for its trust score. */
   async function ask<O extends Operation>(op: O, body: Operations[O][0]): Promise<Operations[O][1]> {
     const c = connected.get(id);
     if (!c || c.status !== "active") throw unavailable(id, "not connected");
     const started = performance.now();
     try {
-      const answer = await c.link.request<Operations[O][1]>(op, body, NODE_TIMEOUT_MS);
+      const answer = await c.link.request<Operations[O][1]>(op, privately(id, body), NODE_TIMEOUT_MS);
       const ms = performance.now() - started;
       latency.set(id, (latency.get(id) ?? ms) * 0.8 + ms * 0.2);
+      stats.answered(id, ms);
       return answer;
     } catch (e) {
+      stats.failed(id);
       throw unavailable(id, e instanceof Error ? e.message : String(e));
     }
   }
-  const hits = async (p: Promise<unknown>) => {
-    const v = await p;
-    if (!isHits(v)) throw unavailable(id, "answered something that isn't a list of results");
-    return v;
+  /** An answer that fails the checks is thrown away (another holder is asked) and counted. */
+  const check = (v: unknown, regions: string[], max: number) => {
+    const why = badHits(v, regions, connected.get(id)?.hello.regions ?? [], max);
+    if (why) {
+      stats.invalid(id);
+      throw unavailable(id, `answered ${why}`);
+    }
+    return v as Hit[];
   };
   return {
-    exact: (q) => hits(ask("exact", q)),
-    houses: (q) => hits(ask("houses", q)),
-    fuzzy: (q) => hits(ask("fuzzy", q)),
+    // Two tiers of up to three times the limit each (node/queries.ts).
+    exact: async (q) => check(await ask("exact", q), q.regions, q.limit * 6),
+    houses: async (q) => check(await ask("houses", q), q.regions, q.limit),
+    fuzzy: async (q) => check(await ask("fuzzy", q), q.regions, q.limit),
     reverse: async (q) => {
       const v = (await ask("reverse", q)) as ReverseParts;
-      if (!v || ![v.houses, v.pois, v.streets, v.areas].every(isHits)) throw unavailable(id, "answered something that isn't a reverse answer");
-      return v;
+      if (!v || typeof v !== "object") {
+        stats.invalid(id);
+        throw unavailable(id, "answered something that isn't a reverse answer");
+      }
+      return { houses: check(v.houses, q.regions, 5), pois: check(v.pois, q.regions, 5), streets: check(v.streets, q.regions, 10), areas: check(v.areas, q.regions, 50) };
     },
   };
+}
+
+
+/** Below this, a community node gets `near` rounded to about 10 km. */
+const ROUND_NEAR_BELOW = 70;
+
+/** What a community node with a low score is told about where the user is: less (docs/distributed.md). */
+function privately<T>(id: string, body: T): T {
+  const near = (body as { near?: { lat: number; lon: number } })?.near;
+  if (!near || !community.has(id) || (scores.get(id) ?? 0) >= ROUND_NEAR_BELOW) return body;
+  return { ...body, near: { lat: Math.round(near.lat * 10) / 10, lon: Math.round(near.lon * 10) / 10 } };
 }
 
 // ---------- Accepting nodes ----------
@@ -416,6 +476,9 @@ export const nodeReady = (id: string) => connected.get(id)?.status === "active";
 
 export async function listNodes() {
   const rows = await sql<NodeRow[]>`SELECT ${COLUMNS} FROM nodes ORDER BY created_at`;
+  // Each node's daily score over the last 30 days.
+  const days = await sql<{ nodeId: string; day: string; score: number }[]>`
+    SELECT node_id, day::text, score FROM node_stats WHERE day > current_date - 30 AND score IS NOT NULL ORDER BY day`;
   return {
     enabled: FEDERATION_PORT !== null,
     port: FEDERATION_PORT,
@@ -429,6 +492,9 @@ export async function listNodes() {
       connected: connected.has(r.id),
       connectedSince: connected.get(r.id)?.since ?? null,
       latencyMs: latency.get(r.id) ?? null,
+      history: days.filter((d) => d.nodeId === r.id).map((d) => ({ day: d.day, score: d.score })),
+      // Regions too big for its score (community nodes), not served for now.
+      tooBig: (connected.get(r.id)?.hello.regions ?? r.regions).filter((g) => !trustedFor(r.id, g)).map((g) => g.id),
     })),
   };
 }
@@ -436,7 +502,9 @@ export async function listNodes() {
 export async function updateNode(
   id: string,
   changes: { status?: NodeRow["status"]; kind?: NodeRow["kind"]; disabledRegions?: string[] },
-  by: string,
+  by: string | null,
+  /** Why the status changed, when the trust score changed it (shown on the Nodes page). */
+  reason: string | null = null,
 ) {
   const [row] = await sql<NodeRow[]>`SELECT ${COLUMNS} FROM nodes WHERE id = ${id}`;
   if (!row) throw new HttpError(404, "No such node");
@@ -444,7 +512,8 @@ export async function updateNode(
   await sql`
     UPDATE nodes SET status = ${status}, kind = ${changes.kind ?? row.kind}, disabled_regions = ${changes.disabledRegions ?? row.disabledRegions},
       approved_at = ${status === "active" && row.status !== "active" ? sql`now()` : sql`approved_at`},
-      approved_by = ${status === "active" && row.status !== "active" ? by : row.approvedBy}
+      approved_by = ${status === "active" && row.status !== "active" ? by : row.approvedBy},
+      status_reason = ${changes.status && changes.status !== row.status ? reason : sql`status_reason`}
     WHERE id = ${id}`;
   await loadActive();
   const c = connected.get(id);

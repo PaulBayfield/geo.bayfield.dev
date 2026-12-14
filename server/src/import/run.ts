@@ -133,7 +133,7 @@ async function download(url: string, file: string, signal: AbortSignal, onBytes:
  * The lines of a JSON Lines stream, split on line feeds only. (readline also breaks on a lone carriage
  * return, and some OSM names contain one: France's dump has a hotel whose name readline cut in two.)
  */
-async function* jsonLines(input: AsyncIterable<Buffer>): AsyncGenerator<string> {
+export async function* jsonLines(input: AsyncIterable<Buffer>): AsyncGenerator<string> {
   const decoder = new TextDecoder("utf-8");
   let rest = "";
   for await (const chunk of input) {

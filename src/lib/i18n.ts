@@ -229,7 +229,7 @@ const en = {
   docsAuthText:
     "Send your API key in the X-API-Key header (or ?api_key= from a browser). Whether a key is required is set in Settings → Access.",
   docsErrors:
-    'Errors come back as {"error": "…"} with a status: 400 bad parameters, 401 missing or invalid key, 403 key not allowed here, 429 too many requests.',
+    'Errors come back as {"error": "…"} with a status: 400 bad parameters, 401 missing or invalid key, 403 key not allowed here, 429 too many requests, 503 part of the data is unavailable right now.',
   docsAutocomplete:
     "Results as someone types: the last word may be unfinished, typos are forgiven, nearby places come first when lat and lon are given.",
   docsSearch:
@@ -244,7 +244,7 @@ const en = {
     "Parameters: q, limit, lat, lon, lang, layer (repeatable), osm_tag (key, key:value, !key), bbox. Reverse: lat, lon, radius in kilometres, limit, lang, layer.",
   docsStatus: "Status",
   docsStatusText:
-    "The regions served and whether a key is required. No key needed.",
+    "The regions served (the date of their data, how many servers hold each, whether one of them is someone else's) and whether a key is required. No key needed.",
   docsAttribution:
     "Data © OpenStreetMap contributors (ODbL), prepared by GraphHopper for Photon. Show the attribution where results are displayed.",
   parameter: "Parameter",
@@ -608,6 +608,10 @@ const en = {
   trust_probesHint: "Known places asked about, checked against a copy we trust: 100 from 90% right",
   trust_freshnessHint: "Its data's dates against the newest dumps: 100 within 14 days, 0 at 90",
   trust_historyHint: "Time since it was approved: 100 after 30 days",
+  docsData: "Where answers come from",
+  docsDataText: "A server may answer some regions itself and ask other servers holding the others. The X-GeoPol-Data header lists the regions that answered and the date of their data:",
+  docsDataUnavailable: "When a region a request needs has no server answering right now, the request gets a 503: try again shortly. Requests that don't need that region are unaffected.",
+  docsDataCommunity: "Some regions may be held by servers other people run (community nodes, see /v1/status). They receive what's searched and in which region, never your key or IP address. Until they've earned trust, the location given to favour nearby places (lat and lon on autocomplete and search) is rounded to about 10 km for them; a reverse sends its point as it is, since that's the question. Every answer they send is checked before it's passed on.",
 };
 
 export type StringKey = keyof typeof en;
@@ -834,7 +838,7 @@ const fr: Record<StringKey, string> = {
   docsAuthText:
     "Envoyez votre clé dans l'en-tête X-API-Key (ou ?api_key= depuis un navigateur). L'obligation d'une clé se règle dans Réglages → Accès.",
   docsErrors:
-    'Les erreurs reviennent en {"error": "…"} avec un statut : 400 paramètres invalides, 401 clé absente ou invalide, 403 clé non autorisée ici, 429 trop de requêtes.',
+    'Les erreurs reviennent en {"error": "…"} avec un statut : 400 paramètres invalides, 401 clé absente ou invalide, 403 clé non autorisée ici, 429 trop de requêtes, 503 une partie des données est indisponible pour l\'instant.',
   docsAutocomplete:
     "Des résultats pendant la frappe : le dernier mot peut être incomplet, les fautes de frappe sont tolérées, les lieux proches passent en premier si lat et lon sont donnés.",
   docsSearch:
@@ -848,7 +852,7 @@ const fr: Record<StringKey, string> = {
   docsPhotonParams:
     "Paramètres : q, limit, lat, lon, lang, layer (répétable), osm_tag (clé, clé:valeur, !clé), bbox. Inverse : lat, lon, radius en kilomètres, limit, lang, layer.",
   docsStatus: "État",
-  docsStatusText: "Les régions servies et si une clé est exigée. Sans clé.",
+  docsStatusText: "Les régions servies (la date de leurs données, combien de serveurs détiennent chacune, si l'un d'eux est tenu par quelqu'un d'autre) et si une clé est exigée. Sans clé.",
   docsAttribution:
     "Données © contributeurs OpenStreetMap (ODbL), préparées par GraphHopper pour Photon. Affichez l'attribution là où les résultats apparaissent.",
   parameter: "Paramètre",
@@ -1215,6 +1219,10 @@ const fr: Record<StringKey, string> = {
   trust_probesHint: "Lieux connus demandés, vérifiés avec une copie de confiance : 100 à partir de 90 % justes",
   trust_freshnessHint: "La date de ses données face aux exports les plus récents : 100 à moins de 14 jours, 0 à 90",
   trust_historyHint: "Temps depuis son approbation : 100 après 30 jours",
+  docsData: "D'où viennent les réponses",
+  docsDataText: "Un serveur peut répondre lui-même pour certaines régions et interroger d'autres serveurs qui détiennent les autres. L'en-tête X-GeoPol-Data liste les régions qui ont répondu et la date de leurs données :",
+  docsDataUnavailable: "Quand une région dont une requête a besoin n'a aucun serveur qui répond, la requête reçoit un 503 : réessayez un peu plus tard. Les requêtes qui n'en ont pas besoin ne sont pas touchées.",
+  docsDataCommunity: "Certaines régions peuvent être détenues par des serveurs tenus par d'autres personnes (nœuds communautaires, voir /v1/status). Ils reçoivent ce qui est cherché et dans quelle région, jamais votre clé ni votre adresse IP. Tant qu'ils n'ont pas gagné la confiance, la position donnée pour favoriser les lieux proches (lat et lon en autocomplétion et recherche) leur est arrondie à environ 10 km ; une recherche inverse envoie son point tel quel, puisque c'est la question. Chacune de leurs réponses est vérifiée avant d'être transmise.",
 };
 
 export type Lang = "en" | "fr";

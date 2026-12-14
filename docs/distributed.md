@@ -1,8 +1,8 @@
 # Distributed GeoPol: a core and nodes
 
-**Status:** steps 1 to 6 are done (see Steps): regions spread across your own servers and other
-people's, installed from the dashboard; nodes join with invite codes and earn a trust score. The docs
-and read replicas are to come.
+**Status:** steps 1 to 7 are done (see Steps): regions spread across your own servers and other
+people's, installed from the dashboard; nodes join with invite codes and earn a trust score; the API
+docs and README say so. Read replicas (step 8) are optional and not started.
 
 One server can't always hold every region: the imported data and its indexes take a lot of disk, and
 answering takes CPU and memory. This plan spreads regions across several servers ("nodes") behind one
@@ -124,7 +124,8 @@ certificates yet; the key exchange can be post-quantum if the proxy allows it) a
 
 Responses say which data answered: `X-GeoPol-Data: europe-belgium=2026-12-06, europe-malta=2026-12-06`
 (the regions in the answer, with the dump of the holder that answered; exposed to browsers by CORS).
-`/v1/status` lists every region served, with its freshest dump and how many servers hold it.
+`/v1/status` lists every region served, with its freshest dump, how many servers hold it, and
+`community: true` when one of them is someone else's.
 
 ## Imports
 
@@ -265,7 +266,11 @@ Each step ships on its own; steps 1–4 already split regions across your own se
    and a shifted copy; each probe source; scores for healthy, slow, flaky and dishonest nodes; live, a
    round of 8 probes passed and the score computed; a node made community saw `near` rounded; with
    a day of 25% uptime it was suspended, its region no longer served, the reason shown.
-7. **Docs and status.** Holders per region in `/v1/status`; community nodes in the API docs.
+7. **Docs and status.** *Done.* `/v1/status` gives each region's holders and `community`. The
+   dashboard's API docs gain "Where answers come from": `X-GeoPol-Data`, the 503, and what community
+   nodes receive (what's searched and the region; never the key or IP; `near` rounded until trusted;
+   a reverse's point as it is). The README covers spreading across servers, the 503, the header, the
+   new variables and folders. Checked: `community` follows a node switched between own and community.
 8. **Optional: read replicas inside a node**, for your own nodes only, when one region gets more
    requests than a machine can answer. The node reads `DATABASE_READ_URLS` and spreads its reads over
    the primary and the replicas (imports go to the primary), skips a replica more than N seconds

@@ -30,6 +30,8 @@ export interface Holder {
   available(): boolean;
   /** Its recent answer time, in ms. */
   latency(): number;
+  /** Run by someone else (a community node)? */
+  community(): boolean;
 }
 
 interface Held {
@@ -73,7 +75,7 @@ export function dropHolder(id: string) {
   if (holders.delete(id)) rebuild();
 }
 
-const LOCAL: Holder = { id: "local", name: "this server", backend: local, available: () => true, latency: () => 0 };
+const LOCAL: Holder = { id: "local", name: "this server", backend: local, available: () => true, latency: () => 0, community: () => false };
 
 const CUSTOM: HeldRegion = { id: CUSTOM_REGION, name: "Custom places", dumpDate: null, importedAt: null, features: 0, addresses: 0, countries: [], boxes: [], bytes: 0, languages: [], houseNumbers: false, autoUpdate: false };
 
@@ -89,7 +91,17 @@ export function servedRegions() {
     .filter((r) => r.id !== CUSTOM_REGION)
     .map((r) => {
       const newest = [...r.held].sort((a, b) => (b.region.dumpDate ?? "").localeCompare(a.region.dumpDate ?? ""))[0].region;
-      return { id: r.id, name: r.name, dumpDate: newest.dumpDate, importedAt: newest.importedAt, features: newest.features, addresses: newest.addresses, holders: r.held.length };
+      return {
+        id: r.id,
+        name: r.name,
+        dumpDate: newest.dumpDate,
+        importedAt: newest.importedAt,
+        features: newest.features,
+        addresses: newest.addresses,
+        holders: r.held.length,
+        // Some of its answers may come from a server someone else runs.
+        community: r.held.some((h) => h.holder.community()),
+      };
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 }

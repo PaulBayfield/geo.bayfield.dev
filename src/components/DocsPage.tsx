@@ -107,9 +107,30 @@ export function DocsPage() {
       </section>
 
       <section className="card">
+        <h2 className="section-title">{t("docsData")}</h2>
+        <p>{t("docsDataText")}</p>
+        <pre className="code-sample">{`X-GeoPol-Data: europe-belgium=2026-12-07, europe-france=2026-11-30`}</pre>
+        <p>{t("docsDataUnavailable")}</p>
+        <p>{t("docsDataCommunity")}</p>
+      </section>
+
+      <section className="card">
         <h2 className="section-title">{t("docsStatus")}</h2>
         <p>{t("docsStatusText")}</p>
         <Sample code={`${base}/v1/status`} />
+        <pre className="code-sample">{`{
+  "ok": true,
+  "keyRequired": ["search"],          // endpoints that need a key
+  "regions": [{
+    "id": "europe-belgium", "name": "Belgium",
+    "dumpDate": "2026-12-07T00:00:00Z",   // the freshest copy's
+    "importedAt": "2026-12-08T03:12:44Z",
+    "features": 5102233, "addresses": 4011846,
+    "holders": 2,                     // servers holding it
+    "community": false                // whether one of them is someone else's
+  }],
+  "communityNodes": false             // whether any answer may come from someone else's server
+}`}</pre>
       </section>
 
       <p className="small muted">{t("docsAttribution")}</p>

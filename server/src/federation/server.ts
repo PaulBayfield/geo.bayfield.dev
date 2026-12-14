@@ -157,6 +157,7 @@ const holder = (id: string, name: string): Holder => ({
   backend: remote(id),
   available: () => connected.get(id)?.status === "active",
   latency: () => latency.get(id) ?? NODE_TIMEOUT_MS / 4,
+  community: () => community.has(id),
 });
 
 /**

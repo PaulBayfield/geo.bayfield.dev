@@ -1,7 +1,8 @@
 # Distributed GeoPol: a core and nodes
 
-**Status:** steps 1 to 4 are done (see Steps): regions can be spread across your own servers and
-installed on any of them from the dashboard. Registration, the trust score and the rest are to come.
+**Status:** steps 1 to 5 are done (see Steps): regions can be spread across your own servers and
+other people's, installed on any of them from the dashboard; nodes join with invite codes. The trust score
+and the rest are to come.
 
 One server can't always hold every region: the imported data and its indexes take a lot of disk, and
 answering takes CPU and memory. This plan spreads regions across several servers ("nodes") behind one
@@ -41,18 +42,19 @@ trust threshold, `near` is rounded to about 1 km.
 
 ## Running a node (today)
 
-1. On the core, set `FEDERATION_PORT=8841` and open that port (TCP, TLS passed through). Its log
-   shows `CORE_FINGERPRINT=sha384:…`.
-2. On the node's server: PostGIS and the image with `GEOPOL_ROLE=node`, `DATABASE_URL`,
-   `CORE_ADDRESS=<core host>:8841`, `CORE_FINGERPRINT=<from the core>`, `NODE_NAME`, `NODE_CONTACT`.
-   Install its regions from the dashboard (Regions → a region → Install on), or with `npm run import`
-   on the node itself.
-3. The node connects and waits; its log shows its own fingerprint. On the core it's pending:
-   `GET /api/app/nodes` lists it, `PATCH /api/app/nodes/<id>` with `{"status": "active", "kind": "own"}`
-   approves it (an admin's session; the page comes in step 5).
-4. From then on the core asks it about its regions. If it stops answering, its regions go to another
-   holder, or queries needing them get a 503 until it's back (or suspended: `{"status": "suspended"}`,
-   and its regions aren't served). Regions imported on it later are picked up within a minute.
+1. On the core, set `FEDERATION_PORT=8841` and open that port (TCP, TLS passed through). Nodes reach it
+   at the public URL's host on that port, or at `FEDERATION_ADDRESS` if that's set.
+2. On the core's Nodes page, make an invite code: "One of my servers" (the node is active as soon as
+   it connects) or "Someone else's server" (it waits for approval). The code is shown once.
+3. On the node's server: PostGIS and the image with `GEOPOL_ROLE=node`, `DATABASE_URL`, `NODE_NAME`,
+   `NODE_CONTACT` and `NODE_INVITE=<the code>`. The code holds the core's address and fingerprint
+   (`CORE_ADDRESS` and `CORE_FINGERPRINT` still work, and win). Once known, the node doesn't need the
+   code any more.
+4. Install its regions from the dashboard (Regions → a region → Install on), or with
+   `npm run import` on the node itself.
+5. From then on the core asks it about its regions. If it stops answering, its regions go to another
+   holder, or queries needing them get a 503 until it's back. Regions imported on it later are picked
+   up within a minute.
 
 ## Link between nodes and the core
 
@@ -169,14 +171,21 @@ probation gets small regions). The dashboard shows each node's score, its parts 
 
 ## Public nodes
 
-1. The operator runs the image with `GEOPOL_ROLE=node`, `CORE_ADDRESS`, `CORE_FINGERPRINT`, a name and a
-   contact, and an invite code if the core requires one (it will carry the core's fingerprint).
-2. The node connects; the core shows it as **pending** with its capacity and the regions it offers.
-3. An admin approves it, picks its regions and whether it's `own` or `public`; or refuses it.
-4. Revoking a node is immediate; its regions fall back to their other holders.
+1. The operator runs the image with `GEOPOL_ROLE=node`, a name, a contact and the invite code the
+   core's admin gave them (`NODE_INVITE`). With registration open, `CORE_ADDRESS` and
+   `CORE_FINGERPRINT` instead, no code needed.
+2. The node connects; the core shows it as **pending** (Nodes page) with its capacity and the regions
+   it offers. Nothing is asked of it yet.
+3. An admin approves it (as a community node, or as their own) or refuses it (revoked). Its regions
+   are served unless the admin turns some off (click a region on its card).
+4. Suspending stops asking it, at once; revoking also disconnects it and keeps its key out for good;
+   forgetting removes it (it comes back as a new node). Its regions fall back to their other holders.
 
-Registration is open or by invite code only (a setting), and rate limited. The API docs and
-`/v1/status` say that community nodes may answer.
+Registration (Nodes page): with an invite code only (the default), open (anyone, pending until
+approved), or closed (no new node, even with a code; known ones still connect). A code works once and
+expires (1 to 90 days); the core keeps only the SHA-256 of its secret. New nodes are limited to 10 an
+hour per address, and 20 waiting for approval. `/v1/status` says `communityNodes: true` while a
+community node is active and connected; the API docs will say so too (step 7).
 
 ## Data model (core)
 
@@ -191,7 +200,7 @@ Registration is open or by invite code only (a setting), and rate limited. The A
 - `node_scores`: the daily history of each part of the score.
 - `jobs`: gains `node_id`. *Done.*
 - `countries`: merged from what nodes report.
-- `federation_invites`: invite codes.
+- `node_invites`: invite codes (the hash of their secret); `nodes.disabled_regions`, `nodes.invite_id`. *Done.*
 
 ## Steps
 
@@ -230,7 +239,14 @@ Each step ships on its own; steps 1–4 already split regions across your own se
    region was served the moment its job showed done; cancelling on the node dropped its tables; a
    node restarted mid-import ended its job as interrupted (and dropped the tables at start); a core
    restarted mid-import picked the job up again and saw it finish.
-5. **Registration.** *Mostly done* (invite codes, open/invite/closed registration, per-address limit, the Nodes page, regions served per node, `communityNodes` in `/v1/status`). Left: test closed registration and the page in a browser.
+5. **Registration.** *Done.* Invite codes (`node_invites`, `NODE_INVITE`), registration open, by
+   invite or closed, a limit per address, the Nodes page (approve, suspend, resume, revoke, forget,
+   regions served per node, the routing settings), `communityNodes` in `/v1/status`. Protocol 4.
+   Checked with a second, empty node: refused without a code; with a community code, pending, and the
+   same code refused once used; with an own code, active at once; `communityNodes` true for a
+   connected community node, false once suspended; closed registration refusing even a valid code;
+   open registration taking a node without one; a region turned off on a node leaving `/v1/status`.
+   The page itself was type-checked and built, not seen in a browser.
 6. **Trust score.** Answer checks, availability and latency, probes, agreement between holders,
    freshness, automatic suspension, the score in the dashboard.
 7. **Docs and status.** Holders per region in `/v1/status`; community nodes in the API docs.

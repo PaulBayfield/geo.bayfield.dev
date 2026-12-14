@@ -5,6 +5,7 @@ import { availableParallelism, totalmem } from "node:os";
 import { sql } from "../db.ts";
 import type { Holdings } from "../federation/protocol.ts";
 import { regionSizes } from "../import/run.ts";
+import { noteImports } from "../replicas.ts";
 
 export async function holdings(): Promise<Holdings> {
   const [regions, countries, [size], sizes] = await Promise.all([
@@ -29,6 +30,8 @@ export async function holdings(): Promise<Holdings> {
     sql<{ bytes: number }[]>`SELECT pg_database_size(current_database())::float8 AS bytes`,
     regionSizes(),
   ]);
+  // A region just imported is read from replicas only once they have it.
+  await noteImports(regions.map((r) => ({ id: r.id, importedAt: r.importedAt?.toISOString() ?? null })));
   return {
     capacity: { cpus: availableParallelism(), memoryBytes: totalmem(), databaseBytes: size.bytes },
     regions: regions.map((r) => ({

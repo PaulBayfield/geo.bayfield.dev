@@ -9,6 +9,8 @@
 // capped at a few thousand candidates. Benchmarks and the reasoning behind this: docs/spike.md.
 
 import { CUSTOM_REGION, sql, TOP_IMPORTANCE } from "../db.ts";
+import { read } from "../replicas.ts";
+import type { Sql } from "../db.ts";
 import type { Settings } from "../settings.ts";
 
 /** A piece of SQL to nest in a query (postgres.js types fragments by their rows, which don't matter here). */
@@ -162,6 +164,11 @@ function nearBonus(r: Ranking, near?: { lat: number; lon: number }) {
  */
 export async function exact(q: ExactQuery): Promise<Hit[]> {
   if (!q.regions.length) return [];
+  // The primary, or a read replica that has these regions (replicas.ts).
+  return read(q.regions, (db) => exactOn(db, q));
+}
+
+async function exactOn(db: Sql, q: ExactQuery): Promise<Hit[]> {
   const { tsquery, inName, phrase, limit, ranking: r, short, near } = q;
   const filters = filterSql(q);
   // Scoring in two stages, so the costly part only runs on a few rows:
@@ -182,7 +189,7 @@ export async function exact(q: ExactQuery): Promise<Hit[]> {
   // One or two letters only search the important places (or around the user): everything else matches.
   const around = near ? sql`AND centroid && ST_Expand(ST_SetSRID(ST_MakePoint(${near.lon}, ${near.lat}), 4326), 0.5)` : sql``;
   /** Stage 2 over a shortlist from stage 1. */
-  const rescore = (shortlistSql: Fragment) => sql<Hit[]>`
+  const rescore = (shortlistSql: Fragment) => db<Hit[]>`
     SELECT *, base + ${prefixBonus(allNames)} AS score FROM (${shortlistSql}) s
     ORDER BY score DESC, osm_id::bigint, osm_type LIMIT ${limit * 3}`;
 
@@ -209,7 +216,12 @@ export async function exact(q: ExactQuery): Promise<Hit[]> {
 /** The house number on the streets given, in the order the streets ranked (`streetRank`). */
 export async function houses(q: HousesQuery): Promise<Hit[]> {
   if (!q.regions.length) return [];
-  return sql<Hit[]>`
+  // The primary, or a read replica that has these regions (replicas.ts).
+  return read(q.regions, (db) => housesOn(db, q));
+}
+
+async function housesOn(db: Sql, q: HousesQuery): Promise<Hit[]> {
+  return db<Hit[]>`
     SELECT ${ADDRESS_FIELDS}, 2 AS score, s.rank::int AS street_rank
     FROM addresses a
     JOIN unnest(${q.streets.map((s) => s.name)}::text[], ${q.streets.map((s) => s.city ?? "")}::text[]) WITH ORDINALITY AS s(name, city, rank)
@@ -226,6 +238,11 @@ export async function houses(q: HousesQuery): Promise<Hit[]> {
  */
 export async function fuzzy(q: FuzzyQuery): Promise<Hit[]> {
   if (!q.regions.length) return [];
+  // The primary, or a read replica that has these regions (replicas.ts).
+  return read(q.regions, (db) => fuzzyOn(db, q));
+}
+
+async function fuzzyOn(db: Sql, q: FuzzyQuery): Promise<Hit[]> {
   const { phrase, limit, ranking: r } = q;
   const filters = filterSql(q);
   // Spelling: the whole name (similarity) and its best-matching words (word_similarity) together, so
@@ -234,13 +251,13 @@ export async function fuzzy(q: FuzzyQuery): Promise<Hit[]> {
   const fuzzyScore = sql`(similarity(geo_norm(name), ${phrase}) + word_similarity(${phrase}, geo_norm(name))) / 2
     + ${r.importance / 2}::float8 * importance ${nearBonus(r, q.near)}`;
   if (q.tier === "top")
-    return sql<Hit[]>`
+    return db<Hit[]>`
       SELECT ${FEATURE_FIELDS}, ${fuzzyScore} AS score, similarity(geo_norm(name), ${phrase}) AS sim
       FROM features
       WHERE importance >= ${TOP_IMPORTANCE} AND geo_norm(name) % ${phrase} ${filters}
       ORDER BY score DESC, features.osm_id, features.osm_type
       LIMIT ${limit}`;
-  return sql
+  return db
     .begin(async (tx) => {
       await tx`SET LOCAL statement_timeout = '300ms'`;
       return tx<Hit[]>`
@@ -259,20 +276,25 @@ export async function fuzzy(q: FuzzyQuery): Promise<Hit[]> {
  */
 export async function reverse(q: ReverseQuery): Promise<ReverseParts> {
   if (!q.regions.length) return { houses: [], pois: [], streets: [], areas: [] };
+  // The primary, or a read replica that has these regions (replicas.ts).
+  return read(q.regions, (db) => reverseOn(db, q));
+}
+
+async function reverseOn(db: Sql, q: ReverseQuery): Promise<ReverseParts> {
   const { radius, layers, regions } = q;
   const pt = sql`ST_SetSRID(ST_MakePoint(${q.lon}, ${q.lat}), 4326)`;
   const want = (l: string) => layers.includes(l);
   const areaLayers = layers.filter((l) => CONTAINING_LAYERS.includes(l));
   const [houses, pois, streets, areas] = await Promise.all([
     want("house")
-      ? sql<Hit[]>`
+      ? db<Hit[]>`
       SELECT * FROM (
         SELECT ${ADDRESS_FIELDS}, ST_Distance(a.centroid::geography, ${pt}::geography) AS distance
         FROM addresses a WHERE a.region IN ${sql(regions)} ORDER BY a.centroid <-> ${pt} LIMIT 5
       ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     want("house")
-      ? sql<Hit[]>`
+      ? db<Hit[]>`
       SELECT * FROM (
         SELECT ${FEATURE_FIELDS}, ST_Distance(centroid::geography, ${pt}::geography) AS distance
         FROM features WHERE region IN ${sql(regions)} AND layer = 'house' AND (housenumber IS NOT NULL OR region = ${CUSTOM_REGION})
@@ -280,14 +302,14 @@ export async function reverse(q: ReverseQuery): Promise<ReverseParts> {
       ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     want("street")
-      ? sql<Hit[]>`
+      ? db<Hit[]>`
       SELECT * FROM (
         SELECT ${FEATURE_FIELDS}, ST_Distance(geom::geography, ${pt}::geography) AS distance
         FROM features WHERE region IN ${sql(regions)} AND layer = 'street' AND geom IS NOT NULL ORDER BY geom <-> ${pt} LIMIT 10
       ) x WHERE distance <= ${radius} ORDER BY distance, osm_id::bigint, osm_type LIMIT 1`
       : Promise.resolve([] as Hit[]),
     areaLayers.length
-      ? sql<Hit[]>`
+      ? db<Hit[]>`
       SELECT ${FEATURE_FIELDS}, 0 AS distance, ST_Area(geom) AS area
       FROM features
       WHERE region IN ${sql(regions)} AND layer = ANY(${areaLayers}) AND geom && ${pt} AND ST_Intersects(geom, ${pt})

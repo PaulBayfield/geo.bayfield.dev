@@ -23,8 +23,10 @@ import { resumeJobs, startScheduler } from "../import/jobs.ts";
 import { startFederation } from "../federation/server.ts";
 import { startTrust } from "../trust/score.ts";
 import { refreshLocal } from "../routing.ts";
+import { replicaStatus, startReplicas } from "../replicas.ts";
 
 await migrate();
+await startReplicas();
 await loadSettings();
 await loadCountries();
 await loadRestrictions();
@@ -89,7 +91,7 @@ app.use("/api/*", sameOrigin);
 
 app.get("/api/health", async (c) => {
   await sql`SELECT 1`;
-  return c.json({ ok: true });
+  return c.json({ ok: true, replicas: replicaStatus() });
 });
 
 app.route("/api/auth", authRoutes);

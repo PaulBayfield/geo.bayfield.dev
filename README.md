@@ -90,7 +90,7 @@ flowchart LR
 - **Search**: full-text vectors (names weighted above the address), prefix matching on the last word, two tiers (the ~1% most important places in their own index first, then the long tail capped at a few thousand candidates), a trigram fallback for typos, and ranking by importance, name match and distance (tunable in Settings → Ranking).
 - **Reverse**: nearest address (KNN), nearest street by its line, containing areas by their polygons (GiST).
 - **Custom places** live in a partition of their own (region `custom`, OSM type `X`), so they share the indexes and every query path; imports and removals only ever touch a region's own partitions.
-- **Spread across servers** (optional): one server, the core, takes the queries and asks the servers holding each region, its nodes: yours, or other people's who join with an invite code. Each node imports its regions itself; nothing is copied between servers. A region held twice is answered by the freshest copy, then the fastest; a node that fails is set aside and its query goes to the next one; a region with no holder left answers 503. Nodes talk to the core over TLS 1.3 with post-quantum algorithms only (ML-KEM-768, ML-DSA-65). Every node earns a trust score (availability, speed, answers passing checks, known places it's asked about); a community node with a low one gets a rounded location, can't serve large regions, and is suspended. See [docs/distributed.md](docs/distributed.md).
+- **Spread across servers** (optional): one server, the core, takes the queries and asks the servers holding each region, its nodes: yours, or other people's who join with an invite code. Each node imports its regions itself; nothing is copied between servers. A region held twice is answered by the freshest copy, then the fastest; a node that fails is set aside and its query goes to the next one; a region with no holder left answers 503. Nodes talk to the core over TLS 1.3 with post-quantum algorithms only (ML-KEM-768, ML-DSA-65). Every node earns a trust score (availability, speed, answers passing checks, known places it's asked about); a community node with a low one gets a rounded location, can't serve large regions, and is suspended. Any server can also spread its reads over PostgreSQL read replicas (`DATABASE_READ_URLS`). See [docs/distributed.md](docs/distributed.md).
 - **Response cache**: identical requests within the TTL are answered from memory (an LRU, `X-Cache: HIT`/`MISS`), after the access checks; emptied whenever settings, custom places, the blocklist or the regions change.
 
 Benchmarks of the first prototype on Belgium (5.1 M places): [docs/spike.md](docs/spike.md). With parallel parsing, Belgium imports in about 2 minutes (2.6 GB with house numbers); autocomplete answers in 3–70 ms, reverse in 3–7 ms.
@@ -165,6 +165,8 @@ Only what the server needs to start; everything else is set in the dashboard. Se
 | `FEDERATION_ADDRESS` | public host:port | The core: the address written into invite codes |
 | `NODE_INVITE` | (unset) | A node: the invite code from the core's Nodes page (or `CORE_ADDRESS` + `CORE_FINGERPRINT`) |
 | `NODE_NAME`, `NODE_CONTACT` | (unset) | A node: how it shows on the core's Nodes page |
+| `DATABASE_READ_URLS` | (unset) | Streaming replicas of `DATABASE_URL`, comma-separated: geocoding reads take turns between them and the primary |
+| `REPLICA_MAX_LAG_S` | `30` | A replica further behind gets no queries until it catches up |
 
 
 ## 🔐 • Sign-in & Security
@@ -213,6 +215,7 @@ geo.bayfield.dev/
 │   │   ├── api.ts           # the dashboard's API
 │   │   ├── import/          # catalog, jobs, importer (run.ts, worker.ts), Photon dump format
 │   │   ├── routing.ts       # which regions a request needs, and which server answers each
+│   │   ├── replicas.ts      # spreading reads over read replicas
 │   │   ├── federation/      # the link between the core and its nodes, invites, the Nodes API
 │   │   ├── node/            # what a node does: its regions, imports, queries, probe samples
 │   │   ├── trust/           # nodes' trust score: counts, answer checks, probes

@@ -1,8 +1,8 @@
 # Distributed GeoPol: a core and nodes
 
-**Status:** steps 1 to 7 are done (see Steps): regions spread across your own servers and other
+**Status:** all 8 steps are done (see Steps): regions spread across your own servers and other
 people's, installed from the dashboard; nodes join with invite codes and earn a trust score; the API
-docs and README say so. Read replicas (step 8) are optional and not started.
+docs and README say so; any server can spread its reads over read replicas.
 
 One server can't always hold every region: the imported data and its indexes take a lot of disk, and
 answering takes CPU and memory. This plan spreads regions across several servers ("nodes") behind one
@@ -271,12 +271,26 @@ Each step ships on its own; steps 1–4 already split regions across your own se
    nodes receive (what's searched and the region; never the key or IP; `near` rounded until trusted;
    a reverse's point as it is). The README covers spreading across servers, the 503, the header, the
    new variables and folders. Checked: `community` follows a node switched between own and community.
-8. **Optional: read replicas inside a node**, for your own nodes only, when one region gets more
-   requests than a machine can answer. The node reads `DATABASE_READ_URLS` and spreads its reads over
-   the primary and the replicas (imports go to the primary), skips a replica more than N seconds
-   behind, and only reports a region ready once every replica has replayed its attach. The core still
-   sees one node with one trust score. Unlike holders, replicas copy the node's whole database
-   (every region and index, again on every update), so they're for machines side by side.
+8. **Read replicas** (optional), *Done*, for when one server gets more queries than its database can
+   answer. Any server (a node, or the core for the regions it holds) reads `DATABASE_READ_URLS`:
+   PostgreSQL streaming replicas of its database. Geocoding reads take turns between the primary and
+   the replicas; imports, settings, the dashboard and the trust score stay on the primary. The core
+   still sees one node with one trust score. Unlike holders, replicas copy the whole database (every
+   region and index, again on every update), so they're for machines side by side. (`replicas.ts`)
+   - **A region is read from a replica only once it has it.** When the server first sees a region's
+     import (its holdings), or edits custom places, it notes the primary's WAL position; a replica
+     answers for that region once it has replayed past it. No waiting before a region is ready: its
+     queries go to the primary meanwhile.
+   - **Lag**: every 2 s, how far each replica has replayed, against the primary's position over the
+     last minutes: its lag is the age of the oldest write it hasn't replayed (0 when it has them all,
+     even when nothing is written). Over `REPLICA_MAX_LAG_S` (30), it gets nothing until it catches up.
+   - **Failures**: a replica that's unreachable, or replicating another database (its system
+     identifier), gets nothing; a query that fails on one is asked of the primary.
+   - `/api/health` lists each replica's state and lag (no host names; the log has them).
+   - Checked with a streaming replica of the test node's database: searches split between the two;
+     with replay paused, a region imported meanwhile was never read from it while the others still
+     were, and it was again once replay resumed; paused with a write, it was set aside past 10 s and
+     back on resuming; stopped, then killed under traffic: every query still answered.
 
 ## Why not inside PostgreSQL
 

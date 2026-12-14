@@ -7,9 +7,10 @@ import tls from "node:tls";
 import { APP_VERSION, nodeConfig } from "../config.ts";
 import * as queries from "../node/queries.ts";
 import { holdings } from "../node/holdings.ts";
+import { cancelImport, configure, recentJobs, removeHeld, reportTo, startImport } from "../node/imports.ts";
 import { Link } from "./link.ts";
 import { fingerprint, ownIdentity, pem } from "./pki.ts";
-import { PQ_TLS, PROTOCOL, type Operation, type Welcome } from "./protocol.ts";
+import { PQ_TLS, PROTOCOL, type Operation, type Operations, type Welcome } from "./protocol.ts";
 
 /** The longest request the core sends (a query is a few kilobytes). */
 const MAX_REQUEST = 1024 * 1024;
@@ -26,6 +27,18 @@ const answer = (op: Operation, body: never): Promise<unknown> => {
       return queries.reverse(body);
     case "status":
       return holdings();
+    // Only an active node is sent these (the core checks); the node can't tell from here, and doesn't
+    // need to: the link is the core it pinned.
+    case "import":
+      return Promise.resolve().then(() => startImport(body));
+    case "cancel":
+      return Promise.resolve(cancelImport((body as Operations["cancel"][0]).id));
+    case "remove":
+      return removeHeld((body as Operations["remove"][0]).region);
+    case "configure": {
+      const b = body as Operations["configure"][0];
+      return configure(b.region, b.autoUpdate);
+    }
     default:
       return Promise.reject(new Error(`Unknown operation ${String(op)}`));
   }
@@ -53,7 +66,10 @@ export async function startClient() {
         // Nobody signs the core's certificate: it's pinned, checked below before anything is sent.
         rejectUnauthorized: false,
       });
-      socket.once("close", () => resolve(end));
+      socket.once("close", () => {
+        reportTo(null);
+        resolve(end);
+      });
       socket.once("error", (e) => {
         if (end === "unreachable") console.warn(`Can't reach the core: ${e.message}`);
       });
@@ -88,7 +104,10 @@ export async function startClient() {
           }
         };
         void holdings().then(
-          (h) => link.send({ t: "hello", protocol: PROTOCOL, version: APP_VERSION, name: cfg.name, contact: cfg.contact, ...h }),
+          (h) => {
+            link.send({ t: "hello", protocol: PROTOCOL, version: APP_VERSION, name: cfg.name, contact: cfg.contact, ...h, jobs: recentJobs() });
+            reportTo((r) => link.send({ t: "job", ...r }));
+          },
           (e) => {
             console.error("Can't read this node's regions:", e);
             link.close();

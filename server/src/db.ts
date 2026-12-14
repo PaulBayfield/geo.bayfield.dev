@@ -283,6 +283,9 @@ const MIGRATIONS: string[] = [
     last_seen_at timestamptz
   );
   `,
+  /* imports run on the server they're for: this one (null) or a node */ `
+  ALTER TABLE jobs ADD COLUMN node_id text;
+  `,
 ];
 
 export async function migrate() {

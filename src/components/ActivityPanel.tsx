@@ -46,6 +46,7 @@ export function JobRow({ job }: { job: Job }) {
       </div>
       <div className="small muted">
         {t(job.action === "install" ? "jobInstall" : "jobUpdate")}
+        {job.nodeId && ` ${t("jobOn", { name: job.nodeName ?? job.nodeId })}`}
         {job.status === "running" && p.phase && ` · ${t(`phase_${p.phase}`)}`}
         {elapsed !== null && ` · ${f.duration(elapsed)}`}
       </div>

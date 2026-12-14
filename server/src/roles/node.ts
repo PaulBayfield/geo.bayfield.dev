@@ -6,10 +6,12 @@ import { createServer } from "node:http";
 import { PORT } from "../config.ts";
 import { migrate, sql } from "../db.ts";
 import { startClient } from "../federation/client.ts";
+import { dropLeftovers } from "../import/run.ts";
 import { checkPostQuantum } from "../federation/pki.ts";
 
 checkPostQuantum();
 await migrate();
+void dropLeftovers().catch((e) => console.warn("Can't clean up unfinished imports:", e));
 await startClient();
 
 createServer((req, res) => {

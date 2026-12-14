@@ -1,9 +1,11 @@
 // Regions: the map (installed in colour, click a country to pick it), the catalog of dumps grouped by
-// continent, and the installed regions with their size, date and automatic updates.
+// continent, and the installed regions with their size, date and automatic updates. With nodes
+// (docs/distributed.md), a region can be installed on any active node, and the list says which server
+// holds what: a region held by two servers has two rows.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { GeoJSONSource } from "maplibre-gl";
-import { api, type CatalogRegion, type Region, type ServiceSettings } from "../lib/api";
+import { api, type CatalogRegion, type NodesList, type Region, type ServiceSettings } from "../lib/api";
 import { useApp } from "../lib/app";
 import { boundsOf, loadCountryShapes, regionCovers, type CountryShapes } from "../lib/countries";
 import { isoByName } from "../lib/flags";
@@ -16,6 +18,20 @@ import { Switch } from "./settings/common";
 
 type Status = "installed" | "busy" | "available";
 
+/** A server a region can be installed on. */
+interface Server {
+  id: string;
+  name: string;
+  /** Connected (this server always is). */
+  ready: boolean;
+  databaseBytes?: number;
+}
+
+type InstallOptions = { languages?: string[]; houseNumbers?: boolean; server?: string };
+
+const LOCAL = "local";
+const holderKey = (region: string, server: string | null) => `${region}@${server ?? LOCAL}`;
+
 export function RegionsPage() {
   const { t, f } = useSettings();
   const { admin, jobs, reloadJobs } = useApp();
@@ -23,6 +39,7 @@ export function RegionsPage() {
   const regionsReq = useApi<Region[]>("/app/regions", true);
   const catalogReq = useApi<CatalogRegion[]>("/app/catalog");
   const serviceSettings = useApi<ServiceSettings>("/app/settings").data;
+  const nodesReq = useApi<NodesList>("/app/nodes");
   const [selected, setSelected] = useState<CatalogRegion | null>(null);
   const [filter, setFilter] = useState("");
   const [removing, setRemoving] = useState<Region | null>(null);
@@ -33,8 +50,29 @@ export function RegionsPage() {
     void loadCountryShapes().then(setBase);
   }, []);
 
-  const installed = useMemo(() => new Map((regionsReq.data ?? []).map((r) => [r.id, r])), [regionsReq.data]);
-  const busy = useMemo(() => new Set((jobs ?? []).filter((j) => j.status === "running" || j.status === "queued").map((j) => j.region)), [jobs]);
+  /** Each region's holders (rows), by region id. */
+  const installed = useMemo(() => {
+    const m = new Map<string, Region[]>();
+    for (const r of regionsReq.data ?? []) m.set(r.id, [...(m.get(r.id) ?? []), r]);
+    return m;
+  }, [regionsReq.data]);
+  const waiting = (jobs ?? []).filter((j) => j.status === "running" || j.status === "queued");
+  const busy = useMemo(() => new Set(waiting.map((j) => j.region)), [jobs]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Region and server pairs with an import queued or running. */
+  const busyOn = useMemo(() => new Set(waiting.map((j) => holderKey(j.region, j.nodeId))), [jobs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const servers = useMemo<Server[]>(
+    () => [
+      { id: LOCAL, name: t("thisServer"), ready: true },
+      ...(nodesReq.data?.nodes ?? [])
+        .filter((n) => n.status === "active")
+        .map((n) => ({ id: n.id, name: n.name, ready: n.connected, databaseBytes: n.capacity.databaseBytes })),
+    ],
+    [nodesReq.data, t],
+  );
+  const serverName = (id: string) => servers.find((s) => s.id === id)?.name ?? id;
+  const ready = (id: string) => servers.find((s) => s.id === id)?.ready ?? false;
+  /** More than one server: say which holds what. */
+  const several = servers.length > 1 || (regionsReq.data ?? []).some((r) => r.server !== LOCAL);
   const status = (id: string): Status => (busy.has(id) ? "busy" : installed.has(id) ? "installed" : "available");
 
   // When a job finishes, the installed list changes.
@@ -121,10 +159,10 @@ export function RegionsPage() {
     (map.current?.getSource("countries") as GeoJSONSource | undefined)?.setData(shapes);
   }, [shapes]);
 
-  const install = async (r: CatalogRegion, options?: { languages: string[]; houseNumbers: boolean }) => {
+  const install = async (r: CatalogRegion, options?: InstallOptions) => {
     try {
       await api(`/app/regions/${encodeURIComponent(r.id)}/install`, { body: options ?? {} });
-      toast(t("importQueued", { name: r.name }));
+      toast(t("importQueued", { name: options?.server && options.server !== LOCAL ? `${r.name} (${serverName(options.server)})` : r.name }));
       reloadJobs();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -174,7 +212,8 @@ export function RegionsPage() {
             installed={installed.get(selected.id)}
             flags={flagsOf.get(selected.id) ?? []}
             flagsOf={flagsOf}
-            busy={busy.has(selected.id)}
+            servers={several ? servers : []}
+            busyOn={(server) => busyOn.has(holderKey(selected.id, server))}
             defaults={serviceSettings?.data}
             countries={selected.isContinent ? (catalogReq.data ?? []).filter((r) => r.continent === selected.continent && !r.isContinent) : []}
             statusOf={status}
@@ -195,6 +234,7 @@ export function RegionsPage() {
                 <thead>
                   <tr>
                     <th>{t("region")}</th>
+                    {several && <th>{t("server")}</th>}
                     <th className="num">{t("features")}</th>
                     <th className="num">{t("addresses")}</th>
                     <th className="num">{t("size")}</th>
@@ -206,8 +246,11 @@ export function RegionsPage() {
                 <tbody>
                   {regionsReq.data!.map((r) => {
                     const entry = catalogReq.data?.find((c) => c.id === r.id);
+                    const rowBusy = busyOn.has(holderKey(r.id, r.server === LOCAL ? null : r.server));
+                    const reachable = r.server === LOCAL || (r.serverStatus === "active" && ready(r.server));
+                    const query = r.server === LOCAL ? "" : `?server=${encodeURIComponent(r.server)}`;
                     return (
-                      <tr key={r.id}>
+                      <tr key={holderKey(r.id, r.server)}>
                         <td>
                           <button className="link-button strong with-flag" onClick={() => entry && setSelected(entry)}>
                             <Flags codes={r.countries.length ? r.countries : (flagsOf.get(r.id) ?? [])} />
@@ -218,6 +261,16 @@ export function RegionsPage() {
                             {!r.houseNumbers && ` · ${t("noHouseNumbers")}`}
                           </div>
                         </td>
+                        {several && (
+                          <td className="small">
+                            {r.server === LOCAL ? t("thisServer") : (r.serverName ?? r.server)}
+                            {r.serverStatus === "suspended" ? (
+                              <span className="badge warn">{t("serverSuspended")}</span>
+                            ) : (
+                              !reachable && <span className="badge warn">{t("serverOffline")}</span>
+                            )}
+                          </td>
+                        )}
                         <td className="num tabular">{f.number(r.features)}</td>
                         <td className="num tabular">{f.number(r.addresses)}</td>
                         <td className="num tabular">{f.bytes(r.bytes)}</td>
@@ -228,10 +281,14 @@ export function RegionsPage() {
                         <td>
                           <Switch
                             checked={r.autoUpdate}
-                            disabled={!admin}
+                            disabled={!admin || !reachable}
                             label={t("autoUpdate")}
                             onChange={async (autoUpdate) => {
-                              await api(`/app/regions/${encodeURIComponent(r.id)}`, { method: "PATCH", body: { autoUpdate } });
+                              try {
+                                await api(`/app/regions/${encodeURIComponent(r.id)}${query}`, { method: "PATCH", body: { autoUpdate } });
+                              } catch (e) {
+                                toast((e as Error).message, "error");
+                              }
                               invalidate("/app/regions");
                               regionsReq.reload();
                             }}
@@ -240,10 +297,15 @@ export function RegionsPage() {
                         <td className="row-actions">
                           {admin && (
                             <>
-                              <button className="icon-button small" title={t("updateNow")} disabled={busy.has(r.id) || !entry} onClick={() => entry && void install(entry)}>
+                              <button
+                                className="icon-button small"
+                                title={t("updateNow")}
+                                disabled={rowBusy || !entry || r.serverStatus !== "active"}
+                                onClick={() => entry && void install(entry, { server: r.server })}
+                              >
                                 <RefreshCw size={14} />
                               </button>
-                              <button className="icon-button small danger" title={t("remove")} disabled={busy.has(r.id)} onClick={() => setRemoving(r)}>
+                              <button className="icon-button small danger" title={t("remove")} disabled={rowBusy || !reachable} onClick={() => setRemoving(r)}>
                                 <Trash size={14} />
                               </button>
                             </>
@@ -328,10 +390,14 @@ export function RegionsPage() {
       {removing && (
         <ConfirmDialog
           title={t("removeRegion")}
-          text={t("removeRegionHint", { name: removing.name, size: f.bytes(removing.bytes) })}
+          text={t("removeRegionHint", {
+            name: several ? `${removing.name} (${removing.server === LOCAL ? t("thisServer") : (removing.serverName ?? removing.server)})` : removing.name,
+            size: f.bytes(removing.bytes),
+          })}
           action={t("remove")}
           onConfirm={async () => {
-            await api(`/app/regions/${encodeURIComponent(removing.id)}`, { method: "DELETE" });
+            const query = removing.server === LOCAL ? "" : `?server=${encodeURIComponent(removing.server)}`;
+            await api(`/app/regions/${encodeURIComponent(removing.id)}${query}`, { method: "DELETE" });
             invalidate("/app/regions");
             regionsReq.reload();
             toast(t("regionRemoved"));
@@ -347,7 +413,8 @@ export function RegionsPage() {
 function RegionCard({
   region,
   installed,
-  busy,
+  servers,
+  busyOn,
   defaults,
   countries,
   flags,
@@ -358,8 +425,11 @@ function RegionCard({
   onClose,
 }: {
   region: CatalogRegion;
-  installed?: Region;
-  busy: boolean;
+  /** Its holders. */
+  installed?: Region[];
+  /** The servers to pick from (none: only this server, no picker). */
+  servers: Server[];
+  busyOn: (server: string) => boolean;
   defaults?: ServiceSettings["data"];
   /** For a continent: its countries, to pick one. */
   countries: CatalogRegion[];
@@ -367,13 +437,22 @@ function RegionCard({
   flagsOf: Map<string, string[]>;
   statusOf: (id: string) => Status;
   onPick: (r: CatalogRegion) => void;
-  onInstall: (o: { languages: string[]; houseNumbers: boolean }) => void;
+  onInstall: (o: InstallOptions) => void;
   onClose: () => void;
 }) {
   const { t, f } = useSettings();
   const { admin } = useApp();
-  const [languages, setLanguages] = useState((installed?.languages ?? defaults?.languages ?? ["fr", "en"]).join(", "));
-  const [houseNumbers, setHouseNumbers] = useState(installed?.houseNumbers ?? defaults?.houseNumbers ?? true);
+  // Suggested: a connected server that doesn't hold it yet, the one with the smallest database.
+  const [server, setServer] = useState(() => {
+    const free = servers.filter((s) => s.ready && !installed?.some((r) => r.server === s.id));
+    free.sort((a, b) => (a.databaseBytes ?? Infinity) - (b.databaseBytes ?? Infinity));
+    return (installed?.length ? free[0]?.id : undefined) ?? LOCAL;
+  });
+  const here = installed?.find((r) => r.server === server);
+  const busy = busyOn(server);
+  const canRun = servers.length === 0 || (servers.find((s) => s.id === server)?.ready ?? false);
+  const [languages, setLanguages] = useState((here?.languages ?? defaults?.languages ?? ["fr", "en"]).join(", "));
+  const [houseNumbers, setHouseNumbers] = useState(here?.houseNumbers ?? defaults?.houseNumbers ?? true);
   // Rough: the database ends up ~5.5× the compressed dump with house numbers (Belgium: 0.45 GB → 2.5 GB).
   const estimate = region.bytes ? region.bytes * (houseNumbers ? 5.5 : 2) : null;
   return (
@@ -395,13 +474,15 @@ function RegionCard({
         <dd>{region.bytes ? f.bytes(region.bytes) : "—"}</dd>
         <dt>{t("dataFrom")}</dt>
         <dd>{region.updatedAt ? f.mediumDate(region.updatedAt) : "—"}</dd>
-        {installed ? (
-          <>
-            <dt>{t("installed")}</dt>
-            <dd>
-              {f.bytes(installed.bytes)} · {installed.importedAt ? f.relative(installed.importedAt, t) : ""}
-            </dd>
-          </>
+        {installed?.length ? (
+          installed.map((r) => (
+            <span key={r.server} style={{ display: "contents" }}>
+              <dt>{servers.length ? (r.server === LOCAL ? t("thisServer") : (r.serverName ?? r.server)) : t("installed")}</dt>
+              <dd>
+                {f.bytes(r.bytes)} · {r.dumpDate ? f.mediumDate(r.dumpDate) : r.importedAt ? f.relative(r.importedAt, t) : ""}
+              </dd>
+            </span>
+          ))
         ) : (
           estimate && (
             <>
@@ -427,6 +508,20 @@ function RegionCard({
       )}
       {admin && (
         <>
+          {servers.length > 0 && (
+            <label className="field">
+              {t("installOn")}
+              <select className="text-field" value={server} onChange={(e) => setServer(e.target.value)}>
+                {servers.map((s) => (
+                  <option key={s.id} value={s.id} disabled={!s.ready}>
+                    {s.name}
+                    {s.databaseBytes ? ` · ${f.bytes(s.databaseBytes)}` : ""}
+                    {!s.ready ? ` · ${t("serverOffline")}` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="field">
             {t("keepLanguages")}
             <input className="text-field" value={languages} onChange={(e) => setLanguages(e.target.value)} placeholder="fr, en, de, nl" />
@@ -437,11 +532,11 @@ function RegionCard({
           </label>
           <button
             className="primary-button"
-            disabled={busy}
-            onClick={() => onInstall({ languages: languages.split(/[\s,]+/).filter((l) => /^[a-z]{2,3}$/.test(l)), houseNumbers })}
+            disabled={busy || !canRun}
+            onClick={() => onInstall({ languages: languages.split(/[\s,]+/).filter((l) => /^[a-z]{2,3}$/.test(l)), houseNumbers, server })}
           >
-            {installed ? <RefreshCw size={14} /> : <Download size={14} />}
-            {busy ? t("importing") : installed ? t("updateNow") : t("install")}
+            {here ? <RefreshCw size={14} /> : <Download size={14} />}
+            {busy ? t("importing") : here ? t("updateNow") : t("install")}
           </button>
           {region.isContinent && <p className="small muted">{t("continentHint")}</p>}
         </>

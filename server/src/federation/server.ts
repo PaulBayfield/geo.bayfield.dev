@@ -19,7 +19,28 @@ import { dropHolder, setHolder, type Holder } from "../routing.ts";
 import type { Hit, ReverseParts } from "../node/queries.ts";
 import { Link } from "./link.ts";
 import { checkPostQuantum, fingerprint, ownIdentity, pem } from "./pki.ts";
-import { HELLO_MS, PING_MS, PQ_TLS, PROTOCOL, type HeldRegion, type Hello, type NodeStatus, type Operation, type Operations } from "./protocol.ts";
+import {
+  HELLO_MS,
+  PING_MS,
+  PQ_TLS,
+  PROTOCOL,
+  type HeldRegion,
+  type Hello,
+  type Holdings,
+  type JobReport,
+  type NodeStatus,
+  type Operation,
+  type Operations,
+} from "./protocol.ts";
+
+/**
+ * What nodes say about the imports the core sent them (import/jobs.ts listens): a report as an import
+ * goes, and the latest ones when an active node connects (some may have ended while it was away).
+ */
+export const jobEvents = {
+  report: (_node: string, _r: JobReport) => {},
+  connected: (_node: string, _recent: JobReport[]) => {},
+};
 
 /** The longest answer accepted from a node (thousands of results, with their names in every language). */
 const MAX_ANSWER = 64 * 1024 * 1024;
@@ -177,8 +198,37 @@ function cleanHello(h: Hello): Hello {
         addresses: count(r.addresses),
         countries: Array.isArray(r.countries) ? r.countries.filter((c) => typeof c === "string").slice(0, 300).map((c) => c.slice(0, 3)) : [],
         boxes: Array.isArray(r.boxes) ? r.boxes.filter(isBox).slice(0, 2000) : [],
+        bytes: count(r.bytes),
+        languages: Array.isArray(r.languages) ? r.languages.filter((l) => typeof l === "string" && /^[a-z]{2,3}$/.test(l)).slice(0, 50) : [],
+        houseNumbers: r.houseNumbers === true,
+        autoUpdate: r.autoUpdate === true,
       })),
     countries: Array.isArray(h.countries) ? h.countries.slice(0, 400) : [],
+    jobs: Array.isArray(h.jobs) ? h.jobs.slice(0, 50).map(cleanReport).filter((j) => j !== null) : [],
+  };
+}
+
+const JOB_STATUSES = new Set<JobReport["status"]>(["running", "done", "failed", "cancelled"]);
+const PHASES = new Set(["download", "rows", "indexes", "swap", "done"]);
+
+/** A node's word on an import: numbers and a short message, nothing else kept. */
+function cleanReport(r: unknown): JobReport | null {
+  const j = r as JobReport;
+  if (!j || !Number.isSafeInteger(j.id) || !JOB_STATUSES.has(j.status)) return null;
+  const p = (j.progress && typeof j.progress === "object" ? j.progress : {}) as Record<string, unknown>;
+  return {
+    id: j.id,
+    status: j.status,
+    progress: {
+      ...(PHASES.has(p.phase as string) ? { phase: p.phase as JobReport["progress"]["phase"] } : {}),
+      lines: count(p.lines),
+      features: count(p.features),
+      addresses: count(p.addresses),
+      bytes: count(p.bytes),
+      totalBytes: typeof p.totalBytes === "number" ? count(p.totalBytes) : null,
+      ...(p.skipped ? { skipped: count(p.skipped), skipReason: text(p.skipReason, 300) } : {}),
+    },
+    error: j.error ? text(j.error, 500) : null,
   };
 }
 
@@ -227,7 +277,11 @@ async function accept(socket: tls.TLSSocket) {
   const status = row.status as NodeStatus;
   const connection: Connection = { link, hello, status, since: new Date() };
   connected.set(id, connection);
-  link.onMessage = () => {};
+  link.onMessage = (m) => {
+    if (m.t !== "job" || connection.status !== "active") return;
+    const report = cleanReport(m);
+    if (report) jobEvents.report(id, report);
+  };
   link.onClose = () => {
     if (connected.get(id) !== connection) return;
     connected.delete(id);
@@ -244,6 +298,7 @@ async function accept(socket: tls.TLSSocket) {
     console.log(`Node "${hello.name}" (${id}) connected: ${hello.regions.map((r) => r.id).join(", ") || "no regions"}`);
     await adoptCountries(hello.countries);
     clearCache();
+    jobEvents.connected(id, hello.jobs);
   }
 }
 
@@ -271,26 +326,45 @@ export async function startFederation(): Promise<string> {
 
 /** Asks each connected active node what it holds now (it may have imported or removed a region). */
 async function refreshNodes() {
-  for (const [id, c] of connected) {
-    if (c.status !== "active") continue;
-    try {
-      const status = await c.link.request<Operations["status"][1]>("status", {}, 30_000);
-      const fresh = cleanHello({ ...c.hello, ...status });
-      if (connected.get(id) !== c) continue;
-      const changed = JSON.stringify(fresh.regions) !== JSON.stringify(c.hello.regions);
-      c.hello = fresh;
-      await sql`UPDATE nodes SET capacity = ${sql.json(fresh.capacity as never)}, regions = ${sql.json(fresh.regions as never)}, last_seen_at = now() WHERE id = ${id}`;
-      if (changed) {
-        console.log(`Node "${fresh.name}" (${id}) now holds: ${fresh.regions.map((r) => r.id).join(", ") || "no regions"}`);
-        setHolder(holder(id, fresh.name), fresh.regions);
-        await adoptCountries(fresh.countries);
-        clearCache();
-      }
-    } catch (e) {
-      console.warn(`Node ${id}: can't read what it holds (${e instanceof Error ? e.message : e})`);
-    }
+  for (const id of connected.keys()) {
+    await refreshNode(id).catch((e) => console.warn(`Node ${id}: can't read what it holds (${e instanceof Error ? e.message : e})`));
   }
 }
+
+/** Asks one node what it holds now. */
+export async function refreshNode(id: string) {
+  await applyHoldings(id, await nodeRequest(id, "status", {}, 30_000));
+}
+
+/** What routing cares about: which regions, which data, where. Sizes change all the time; these don't. */
+const routingKey = (regions: HeldRegion[]) => JSON.stringify(regions.map((r) => [r.id, r.dumpDate, r.importedAt, r.countries, r.boxes]));
+
+/** Takes in what a node says it holds now (after an import, a removal, or the minute's check). */
+export async function applyHoldings(id: string, holdings: Holdings) {
+  const c = connected.get(id);
+  if (!c || c.status !== "active") return;
+  const fresh = cleanHello({ ...c.hello, ...holdings, jobs: [] });
+  fresh.jobs = c.hello.jobs;
+  const changed = routingKey(fresh.regions) !== routingKey(c.hello.regions);
+  c.hello = fresh;
+  await sql`UPDATE nodes SET capacity = ${sql.json(fresh.capacity as never)}, regions = ${sql.json(fresh.regions as never)}, last_seen_at = now() WHERE id = ${id}`;
+  if (changed) {
+    console.log(`Node "${fresh.name}" (${id}) now holds: ${fresh.regions.map((r) => r.id).join(", ") || "no regions"}`);
+    setHolder(holder(id, fresh.name), fresh.regions);
+    await adoptCountries(fresh.countries);
+    clearCache();
+  }
+}
+
+/** Asks an active, connected node to do something (imports and removals: not the queries' timeout). */
+export async function nodeRequest<O extends Operation>(id: string, op: O, body: Operations[O][0], timeoutMs: number): Promise<Operations[O][1]> {
+  const c = connected.get(id);
+  if (!c || c.status !== "active") throw new HttpError(503, `The node ${active.get(id) ?? id} isn't connected`);
+  return c.link.request<Operations[O][1]>(op, body, timeoutMs);
+}
+
+/** Whether a node can be sent work now. */
+export const nodeReady = (id: string) => connected.get(id)?.status === "active";
 
 // ---------- The dashboard's view ----------
 
@@ -322,7 +396,10 @@ export async function updateNode(id: string, changes: { status?: NodeRow["status
     } else {
       c.status = status;
       c.link.send({ t: "welcome", status, id });
-      if (status === "active") await adoptCountries(c.hello.countries);
+      if (status === "active") {
+        await adoptCountries(c.hello.countries);
+        jobEvents.connected(id, c.hello.jobs);
+      }
     }
   }
   clearCache();

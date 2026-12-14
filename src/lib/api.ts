@@ -139,6 +139,24 @@ export interface Region {
   bytes: number;
   /** ISO codes of the countries it holds (lowercase). */
   countries: string[];
+  /** Which server holds it: "local" (this one) or a node's id; a region on two servers has two rows. */
+  server: string;
+  serverName: string | null;
+  serverStatus: "active" | "suspended";
+}
+
+/** A node, as /app/nodes lists it (docs/distributed.md). */
+export interface NodeInfo {
+  id: string;
+  name: string;
+  status: "pending" | "active" | "suspended" | "revoked";
+  connected: boolean;
+  capacity: { cpus?: number; memoryBytes?: number; databaseBytes?: number };
+}
+
+export interface NodesList {
+  enabled: boolean;
+  nodes: NodeInfo[];
 }
 
 /** A region that can be installed (GraphHopper's Photon dumps). */
@@ -176,6 +194,9 @@ export interface Job {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** The node it runs on (null: this server), and its name. */
+  nodeId: string | null;
+  nodeName: string | null;
 }
 
 export interface ApiKey {

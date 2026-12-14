@@ -397,6 +397,29 @@ export async function removeRegion(region: string) {
   });
 }
 
+/**
+ * At startup: the half-filled tables of imports that were running when the server stopped (they'd
+ * take disk until the region's next import). A table still in use (an `npm run import` running in
+ * another process) holds a lock: it's left alone.
+ */
+export async function dropLeftovers() {
+  const tables = await sql<{ name: string }[]>`
+    SELECT c.relname AS name FROM pg_class c
+    WHERE c.relkind = 'r' AND c.relname ~ '^(features|addresses)_r_.*_new$'
+      AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)`;
+  for (const t of tables) {
+    try {
+      await sql.begin(async (tx) => {
+        await tx`SET LOCAL lock_timeout = '1s'`;
+        await tx`DROP TABLE IF EXISTS ${tx(t.name)}`;
+      });
+      console.log(`Dropped ${t.name}, left by an import that didn't finish`);
+    } catch {
+      // In use: an import is running.
+    }
+  }
+}
+
 /** Disk used by each region (its two tables and their indexes). */
 export async function regionSizes(): Promise<Record<string, number>> {
   const rows = await sql<{ region: string; bytes: number }[]>`

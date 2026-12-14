@@ -75,7 +75,7 @@ export function dropHolder(id: string) {
 
 const LOCAL: Holder = { id: "local", name: "this server", backend: local, available: () => true, latency: () => 0 };
 
-const CUSTOM: HeldRegion = { id: CUSTOM_REGION, name: "Custom places", dumpDate: null, importedAt: null, features: 0, addresses: 0, countries: [], boxes: [] };
+const CUSTOM: HeldRegion = { id: CUSTOM_REGION, name: "Custom places", dumpDate: null, importedAt: null, features: 0, addresses: 0, countries: [], boxes: [], bytes: 0, languages: [], houseNumbers: false, autoUpdate: false };
 
 /** This server's own regions, read again from its database (at start, after an import, every minute). */
 export async function refreshLocal() {

@@ -1,7 +1,7 @@
 # Distributed GeoPol: a core and nodes
 
-**Status:** steps 1 to 3 are done (see Steps): regions can be spread across your own servers,
-imported on each with `npm run import`. Imports sent by the core (step 4) and the rest are to come.
+**Status:** steps 1 to 4 are done (see Steps): regions can be spread across your own servers and
+installed on any of them from the dashboard. Registration, the trust score and the rest are to come.
 
 One server can't always hold every region: the imported data and its indexes take a lot of disk, and
 answering takes CPU and memory. This plan spreads regions across several servers ("nodes") behind one
@@ -45,7 +45,8 @@ trust threshold, `near` is rounded to about 1 km.
    shows `CORE_FINGERPRINT=sha384:…`.
 2. On the node's server: PostGIS and the image with `GEOPOL_ROLE=node`, `DATABASE_URL`,
    `CORE_ADDRESS=<core host>:8841`, `CORE_FINGERPRINT=<from the core>`, `NODE_NAME`, `NODE_CONTACT`.
-   Import its regions with `npm run import` (imports sent by the core are step 4).
+   Install its regions from the dashboard (Regions → a region → Install on), or with `npm run import`
+   on the node itself.
 3. The node connects and waits; its log shows its own fingerprint. On the core it's pending:
    `GET /api/app/nodes` lists it, `PATCH /api/app/nodes/<id>` with `{"status": "active", "kind": "own"}`
    approves it (an admin's session; the page comes in step 5).
@@ -125,14 +126,23 @@ Responses say which data answered: `X-GeoPol-Data: europe-belgium=2026-12-06, eu
 
 ## Imports
 
-- Installing a region: pick the node (suggested: the most free disk among nodes allowed to host it).
-- The core sends the job; the node runs the existing import (download, COPY, indexes, attach) and
-  streams its progress. One import at a time **per node**, so nodes import in parallel.
-- At the end the node reports row counts, countries and the coverage outline; the core builds the
-  region's probes (below) and empties its cache.
-- Weekly updates: the core's scheduler updates a region's holders **one at a time**, so one stays
-  ready while another re-imports.
-- Moving a region: add a holder, then remove the old one.
+- Installing a region: the Regions page asks which server (this one, or any active node; suggested:
+  a connected server that doesn't hold it yet, the one with the smallest database). Updates, removals
+  and the automatic-update switch apply to one holder: the list has a row per region and server.
+- The core queues the job (`jobs.node_id`) and sends it to the node (`import`); the node runs the
+  existing import (download, COPY, indexes, swap) on its own database and reports its progress every
+  2 s (`job` messages), then how it ended. Cancelling sends `cancel`; removing sends `remove`.
+- One import at a time **per server**, servers in parallel; a region is imported on **one server at a
+  time**, so while one holder updates, the others keep answering (an update only swaps its tables in
+  at the very end anyway).
+- A job is marked done once the core has read what the node holds now: done means it answers.
+- A node that disconnects keeps importing; its hello, when it's back, carries its latest jobs, and the
+  core settles them (a job the node doesn't know: "Interrupted: the node restarted"). A core restart
+  doesn't stop a node's import either. Half-filled tables left by an interrupted import are dropped
+  when the server starts (unless another process is still filling them).
+- Automatic updates: the scheduler checks this server's regions and each active node's (each reports
+  its regions' languages, house numbers and automatic-update switch), and queues one job per holder.
+- Moving a region: install it on the new server, then remove it from the old one.
 
 ## Trust score
 
@@ -179,7 +189,7 @@ Registration is open or by invite code only (a setting), and rate limited. The A
   may come with step 4, for imports in progress.
 - `region_probes`: the probe places per region.
 - `node_scores`: the daily history of each part of the score.
-- `jobs`: gains `node_id`.
+- `jobs`: gains `node_id`. *Done.*
 - `countries`: merged from what nodes report.
 - `federation_invites`: invite codes.
 
@@ -213,8 +223,13 @@ Each step ships on its own; steps 1–4 already split regions across your own se
    copy 30 days older: the node's answers, and when the node's database freezes, the first request
    waits for the timeout (2 s) and is answered by the core's copy, the next ones at once (48 ms);
    30 s after the node recovers it's asked again.
-4. **Imports on nodes.** Jobs per (region, node), progress over the link, one holder updated at a time,
-   adding and removing holders.
+4. **Imports on nodes.** *Done.* Protocol 3: `import`, `cancel`, `remove`, `configure` requests and
+   `job` reports; the queue per server (`import/jobs.ts`), the Regions page's server column and picker,
+   the server in the activity panel. Checked with a core and a node: four imports queued at once ran
+   two at a time (one per server), and the two of Andorra (one per server) one after the other; a
+   region was served the moment its job showed done; cancelling on the node dropped its tables; a
+   node restarted mid-import ended its job as interrupted (and dropped the tables at start); a core
+   restarted mid-import picked the job up again and saw it finish.
 5. **Registration.** Pending, approve, revoke; invite codes or open registration; the Nodes page.
 6. **Trust score.** Answer checks, availability and latency, probes, agreement between holders,
    freshness, automatic suspension, the score in the dashboard.

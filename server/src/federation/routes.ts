@@ -4,6 +4,7 @@
 import { Hono, type Context } from "hono";
 import { requireAdmin, type AppEnv } from "../auth.ts";
 import { bad, body } from "../http.ts";
+import { forgetNodeJobs } from "../import/jobs.ts";
 import { deleteNode, listNodes, updateNode } from "./server.ts";
 
 export const nodesApi = new Hono<AppEnv>();
@@ -19,10 +20,12 @@ nodesApi.patch("/:id", requireAdmin, async (c) => {
   if (status !== undefined && !["pending", "active", "suspended", "revoked"].includes(status)) throw bad("status is pending, active, suspended or revoked");
   if (kind !== undefined && !["own", "public"].includes(kind)) throw bad("kind is own or public");
   await updateNode(idOf(c), { status: status as never, kind: kind as never }, c.get("user").id);
+  if (status === "revoked") await forgetNodeJobs(idOf(c));
   return c.json({ ok: true });
 });
 
 nodesApi.delete("/:id", requireAdmin, async (c) => {
+  await forgetNodeJobs(idOf(c));
   await deleteNode(idOf(c));
   return c.json({ ok: true });
 });

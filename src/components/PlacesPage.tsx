@@ -2,13 +2,12 @@
 // endpoint like the imported ones and kept across region updates. Admins add and edit them; the map
 // shows them all, a click on it places the one being edited.
 
+import { invalidate, useApi, ConfirmDialog, Dialog, useToast, Lock, MapPin, Pencil, Plus, Search, Trash } from "@paulbayfield/ui";
+import { Flags } from "./Flags";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LAYERS, api, type ApiKey, type CustomPlace } from "../lib/api";
 import { useApp } from "../lib/app";
-import { invalidate, useApi } from "../lib/hooks";
 import { useSettings } from "../lib/settings";
-import { ConfirmDialog, Dialog, Flags, useToast } from "./common";
-import { Lock, MapPin, Pencil, Plus, Search, Trash } from "./icons";
 import { MapCanvas, maplibregl, type MapInstance } from "./MapCanvas";
 
 const address = (p: CustomPlace) => [[p.street, p.housenumber].filter(Boolean).join(" "), [p.postcode, p.city].filter(Boolean).join(" ")].filter(Boolean).join(", ");
@@ -125,7 +124,7 @@ export function PlacesPage({ creating, setCreating }: { creating: boolean; setCr
                         {address(p) || <span className="muted">{`${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`}</span>}
                       </td>
                       <td className="num tabular">{p.importance.toFixed(2)}</td>
-                      <td className="small">{p.updatedAt ? f.relative(p.updatedAt, t) : "—"}</td>
+                      <td className="small">{p.updatedAt ? f.relative(p.updatedAt) : "—"}</td>
                       <td className="row-actions" onClick={(e) => e.stopPropagation()}>
                         {admin && (
                           <>

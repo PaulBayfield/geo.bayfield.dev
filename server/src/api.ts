@@ -27,7 +27,7 @@ import {
 import { sha256 } from "./crypto.ts";
 import { HttpError, bad, body, rateLimit, str } from "./http.ts";
 import { RELEASES_URL, updateStatus } from "./updates.ts";
-import { USERNAME, getUser, isRole, meView } from "./users.ts";
+import { getUser, isRole, meView } from "./users.ts";
 import { forgetKeys, latencyStats, newKey, type ApiKey } from "./access.ts";
 import { ENDPOINTS, settings, updateSettings } from "./settings.ts";
 import { find, reverse, toResults } from "./geocode.ts";
@@ -368,6 +368,9 @@ api.get("/try/:mode", async (c) => {
 api.patch("/profile", async (c) => {
   const user = c.get("user");
   const b = await body(c);
+  // An account linked to single sign-on gets its name and email from the identity provider.
+  if (user.oidcSub && (b.name !== undefined || b.email !== undefined))
+    throw new HttpError(403, "Your name and email come from single sign-on.");
   if (b.name !== undefined)
     await sql`UPDATE users SET name = ${str(b.name, 100)} WHERE id = ${user.id}`;
   if (b.email !== undefined) {
@@ -514,22 +517,6 @@ users.get("/", async (c) =>
     await sql`SELECT id, name, email, role, (oidc_sub IS NOT NULL) AS sso_linked, created_at, last_seen_at FROM users ORDER BY created_at`,
   ),
 );
-
-users.post("/", async (c) => {
-  const b = await body(c);
-  const id = str(b.username, 63);
-  const email = str(b.email, 255).toLowerCase() || null;
-  if (!USERNAME.test(id))
-    throw bad("Usernames use letters, numbers, dots, dashes and underscores.");
-  const [taken] =
-    await sql`SELECT 1 FROM users WHERE lower(id) = lower(${id}) OR (${email}::text IS NOT NULL AND lower(email) = ${email})`;
-  if (taken) throw new HttpError(409, "That username or email is taken");
-  const role = b.role === undefined ? "user" : b.role;
-  if (!isRole(role)) throw bad("Pick a role: user or admin");
-  if (role === "admin" && groupManaged()) throw bad(GROUP_MANAGED);
-  await sql`INSERT INTO users (id, name, email, role) VALUES (${id}, ${str(b.name, 100)}, ${email}, ${role})`;
-  return c.json({ ok: true }, 201);
-});
 
 users.patch("/:id", async (c) => {
   const b = await body(c);

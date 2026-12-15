@@ -1,8 +1,8 @@
 // API reference, with examples pointing at this server.
 
+import { CopyButton } from "@paulbayfield/ui";
 import { useApp } from "../lib/app";
 import { useSettings } from "../lib/settings";
-import { CopyButton } from "./common";
 
 interface Param {
   name: string;

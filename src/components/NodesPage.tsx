@@ -6,11 +6,9 @@
 import { useState } from "react";
 import { api, TRUST_PARTS, type NodeInfo, type NodeInvite, type NodesList, type ServiceSettings } from "../lib/api";
 import { useApp } from "../lib/app";
-import { invalidate, useApi } from "../lib/hooks";
+import { ConfirmDialog, CopyButton, Dialog, Plus, Share, Switch, Trash, invalidate, useApi, useToast } from "@paulbayfield/ui";
 import { useSettings } from "../lib/settings";
-import { ConfirmDialog, CopyButton, Dialog, Flags, useToast } from "./common";
-import { Plus, Share, Trash } from "./icons";
-import { Switch } from "./settings/common";
+import { Flags } from "./Flags";
 
 type Settings = ServiceSettings["nodes"];
 
@@ -155,7 +153,7 @@ export function NodesPage() {
                     <tr key={i.id}>
                       <td>{i.note || <span className="muted">{i.id}</span>}</td>
                       <td>{t(i.kind === "own" ? "kindOwn" : "kindPublic")}</td>
-                      <td className="small">{f.relative(i.expiresAt, t)}</td>
+                      <td className="small">{f.relative(i.expiresAt)}</td>
                       <td className="row-actions">
                         <button
                           className="icon-button small danger"
@@ -274,7 +272,7 @@ function NodeCard({
             )}
           </h3>
           <div className="small muted">
-            {[n.address, n.version && `v${n.version}`, n.contact, n.connected ? t("connectedSince", { time: f.relative(n.connectedSince!, t) }) : n.lastSeenAt && t("nodeLastSeen", { time: f.relative(n.lastSeenAt, t) })]
+            {[n.address, n.version && `v${n.version}`, n.contact, n.connected ? t("connectedSince", { time: f.relative(n.connectedSince!) }) : n.lastSeenAt && t("nodeLastSeen", { time: f.relative(n.lastSeenAt) })]
               .filter(Boolean)
               .join(" · ")}
           </div>

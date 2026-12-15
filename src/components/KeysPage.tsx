@@ -1,17 +1,15 @@
 // API keys: who may call the API, with what limits. A new key is shown once; the server keeps its hash.
 
+import { invalidate, useApi, ConfirmDialog, CopyButton, Dialog, useToast, Key, Pencil, Plus, Trash, Switch, useShell } from "@paulbayfield/ui";
 import { useState } from "react";
 import { ENDPOINTS, api, type ApiKey, type Endpoint, type ServiceSettings } from "../lib/api";
 import { useApp } from "../lib/app";
-import { invalidate, useApi } from "../lib/hooks";
 import { useSettings } from "../lib/settings";
-import { ConfirmDialog, CopyButton, Dialog, useToast } from "./common";
-import { Key, Pencil, Plus, Trash } from "./icons";
-import { Switch } from "./settings/common";
 
 export function KeysPage({ creating, setCreating }: { creating: boolean; setCreating: (v: boolean) => void }) {
   const { t, f } = useSettings();
-  const { admin, openSettings } = useApp();
+  const { admin } = useApp();
+  const { openSettings } = useShell();
   const toast = useToast();
   const keys = useApi<ApiKey[]>("/app/keys", true);
   const access = useApi<ServiceSettings>("/app/settings").data?.access;
@@ -86,7 +84,7 @@ export function KeysPage({ creating, setCreating }: { creating: boolean; setCrea
                     </td>
                     <td className="num tabular">{f.number(k.requestsToday ?? 0)}</td>
                     <td className="num tabular">{f.number(k.requests30d ?? 0)}</td>
-                    <td className="small">{k.lastUsedAt ? f.relative(k.lastUsedAt, t) : t("never")}</td>
+                    <td className="small">{k.lastUsedAt ? f.relative(k.lastUsedAt) : t("never")}</td>
                     <td>
                       <Switch
                         checked={!k.disabled}

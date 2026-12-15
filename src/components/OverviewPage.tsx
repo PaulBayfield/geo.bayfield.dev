@@ -1,6 +1,7 @@
 // Overview: what's served (regions, places, disk), how much it's used (daily, weekly, monthly), who
 // uses it, and how fast it answers.
 
+import { useApi, CopyButton, Globe } from "@paulbayfield/ui";
 import { useState } from "react";
 import type {
   Endpoint,
@@ -11,11 +12,8 @@ import type {
 } from "../lib/api";
 import { ENDPOINTS } from "../lib/api";
 import { useApp } from "../lib/app";
-import { useApi } from "../lib/hooks";
 import { useSettings } from "../lib/settings";
 import { JobRow } from "./ActivityPanel";
-import { CopyButton } from "./common";
-import { Globe } from "./icons";
 
 const COLORS: Record<Endpoint, string> = {
   autocomplete: "#2bb39a",

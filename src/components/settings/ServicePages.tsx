@@ -1,13 +1,11 @@
 // The service's settings, live: access (API keys, limits, CORS), results, ranking, data. Admins change
 // them; everyone else sees them. Each change is saved at once and applies to the next request.
 
+import { invalidate, useApi, useToast, PageHeader, Row, Switch } from "@paulbayfield/ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { ENDPOINTS, FORMATS, LAYERS, api, type CacheStats, type Format, type ServiceSettings } from "../../lib/api";
 import { useApp } from "../../lib/app";
-import { invalidate, useApi } from "../../lib/hooks";
 import { useSettings } from "../../lib/settings";
-import { useToast } from "../common";
-import { PageHeader, Row, Switch } from "./common";
 
 type Section = keyof ServiceSettings;
 
@@ -354,7 +352,7 @@ export function CachePage() {
               <span className="small muted">{t("cacheMisses")}</span>
             </div>
           </div>
-          <Row label={t("cacheSince", { when: f.relative(s.since, t) })} hint={t("cacheClearHint")}>
+          <Row label={t("cacheSince", { when: f.relative(s.since) })} hint={t("cacheClearHint")}>
             <button
               className="text-button"
               disabled={!admin}

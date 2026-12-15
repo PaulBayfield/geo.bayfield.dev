@@ -1,15 +1,15 @@
 // The side panel: imports, the running one with its live progress, then the recent ones.
 
+import { useToast, X, useShell } from "@paulbayfield/ui";
 import type { Job } from "../lib/api";
 import { api } from "../lib/api";
 import { useApp } from "../lib/app";
 import { useSettings } from "../lib/settings";
-import { useToast } from "./common";
-import { X } from "./icons";
 
 export function ActivityPanel() {
   const { t, f } = useSettings();
-  const { jobs, togglePanel } = useApp();
+  const { jobs } = useApp();
+  const { togglePanel } = useShell();
   return (
     <aside className="panel">
       <div className="panel-header">

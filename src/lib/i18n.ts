@@ -1,39 +1,21 @@
-// UI strings (English / French) and date, size and number formats.
+// GeoPol's strings (English / French); the shared ones come from @paulbayfield/ui.
 
 const en = {
   appName: "GeoPol",
   signInTagline:
     "Self-hosted geocoding: autocomplete, search and reverse geocoding on OpenStreetMap data.",
-  signInWith: "Continue with {name}",
-  devSignIn: "Development sign-in",
   // Navigation
   overview: "Overview",
   regions: "Regions",
   playground: "Playground",
   apiKeys: "API keys",
   docs: "API docs",
-  settings: "Settings",
   service: "Service",
-  search: "Search",
   searchPlaceholder: "Search pages, regions, places, settings…",
-  toggleSidebar: "Toggle sidebar",
-  togglePanel: "Toggle side panel",
-  signOut: "Sign out",
-  pages: "Pages",
   places: "Places",
-  noResults: "No results",
-  loading: "Loading…",
-  close: "Close",
-  cancel: "Cancel",
-  create: "Create",
-  delete: "Delete",
   edit: "Edit",
   remove: "Remove",
-  save: "Save",
-  saved: "Saved",
   done: "Done",
-  copy: "Copy",
-  copied: "Copied",
   download: "Download",
   name: "Name",
   never: "never",
@@ -51,8 +33,6 @@ const en = {
   requestsToday: "Requests today",
   ofTotal: "of {n}",
   placesHint: "{features} named, {addresses} addresses",
-  refresh: "Refresh",
-  updatedAt: "Updated {time}",
   requestsLast7Days: "Last 7 days",
   requestsLast30Days: "Last 30 days",
   yesterdayN: "Yesterday: {n}",
@@ -308,7 +288,6 @@ const en = {
   wNearHint: "When a request gives lat and lon.",
   nearKm: "Nearness fades over",
   nearKmHint: "Beyond this distance, being near barely counts.",
-  data: "Data",
   dataHint: "Defaults for new imports, and automatic updates.",
   keepLanguagesHint:
     "Names and addresses in these languages are kept besides each place's own name (fr, en, de, nl…). More languages, bigger database.",
@@ -324,60 +303,13 @@ const en = {
   dumpVersionHint:
     "Photon's dump format (1.0). Change it only when the catalog moves to a new one.",
   // Settings: account (as in the other apps)
-  profile: "Profile",
   profileHint: "Your account on this GeoPol server.",
-  preferences: "Preferences",
   preferencesHint: "How the dashboard looks, kept on this device.",
-  security: "Security",
   securityHint:
     "You sign in with {name}, which also handles two-factor authentication. These are the devices signed in to GeoPol.",
-  shortcuts: "Shortcuts",
-  users: "Users",
-  about: "About",
-  username: "Username",
-  usernameHint: "Your account name, from single sign-on.",
-  nameLabel: "Name",
   displayName: "Name",
-  emailLabel: "Email",
-  emailHint: "Used to match your single sign-on account.",
-  deleteAccount: "Delete account",
   deleteAccountHint:
     "Removes your dashboard account. The regions and API keys stay. This can't be undone.",
-  typeToConfirm: "Type {word} to confirm",
-  appearance: "Appearance",
-  themeSystem: "System",
-  themeLight: "Light",
-  themeDark: "Dark",
-  themeRosepine: "Rosé Pine",
-  themeRosepineDawn: "Rosé Pine Dawn",
-  manageThemes: "Create and edit themes",
-  manageThemesHint:
-    "Your own themes are made on prefs.bayfield.dev and show up in every app.",
-  languageLabel: "Language",
-  automatic: "Automatic",
-  prefsTitle: "Shared with my other apps",
-  prefsLabel: "Theme and language",
-  prefsHint:
-    "Follow what you choose in any bayfield.dev app, here and on your other devices.",
-  prefsConnected: "Synced with prefs.bayfield.dev as {email}.",
-  prefsApprove:
-    "Approve it in the browser that just opened, then come back here.",
-  prefsOffline:
-    "prefs.bayfield.dev can't be reached right now: changes will be sent later.",
-  prefsConnect: "Connect",
-  prefsDisconnect: "Disconnect",
-  sessions: "Signed-in devices",
-  thisDevice: "This device",
-  lastActiveAt: "Active {when}",
-  signOutDevice: "Sign out",
-  sessionsProtected:
-    "A session opened less than 72 hours ago can't sign out older ones. Use one of your older devices, or try again later.",
-  sessionDuration: "Stay signed in on this device",
-  sessionDurationHint:
-    "How long without activity before signing in again, up to {days} days after signing in. Pick a short duration on a shared computer.",
-  sessionDay: "{count} day",
-  sessionDays: "{count} days",
-  signOutOthers: "Sign out other devices",
   usersHint:
     "Everyone with a dashboard account. Admins manage regions, keys and settings; the others can look.",
   adminsFromGroups:
@@ -395,42 +327,15 @@ const en = {
   signOutEverywhere: "Sign out everywhere",
   deleteUser: "Delete user",
   deleteUserConfirm: "Deletes {name}'s dashboard account.",
-  newUser: "New user",
-  newUserHint:
-    "They sign in with {name}: the account is claimed by the first sign-in with this email or username.",
-  userCreated: "User created",
-  version: "Version {version}",
-  updateShort: "Update available",
   aboutText:
     "Self-hosted geocoding: autocomplete, search and reverse geocoding on OpenStreetMap data, on PostGIS.",
-  updates: "Updates",
-  updateCheckOff: "Update checks are turned off on this server (UPDATE_CHECK).",
-  checkingUpdates: "Checking for updates…",
   updateAvailable: "GeoPol {version} is available.",
-  updateCheckFailed: "Couldn't check for updates.",
-  upToDate: "You're on the latest version.",
-  noReleases: "No releases published yet.",
-  updateHowTo: "Pull the latest image and restart to update.",
-  lastChecked: "checked {when}",
-  whatsNew: "What's new",
-  checkForUpdates: "Check for updates",
-  allVersions: "All versions",
-  releaseNotes: "Releases",
   mapData: "Map data",
   mapDataText:
     "© OpenStreetMap contributors (ODbL), prepared by GraphHopper for Photon. Base maps © CARTO.",
-  sourceCode: "Source code",
   // Shortcuts
-  scSearch: "Search",
   scNewKey: "New API key",
-  scSidebar: "Toggle sidebar",
-  scPanel: "Toggle side panel",
-  scClose: "Close / cancel",
   // Relative times
-  justNow: "just now",
-  minutesAgo: "{n} min ago",
-  hoursAgo: "{n} h ago",
-  daysAgo: "{n} days ago",
   customPlaces: "Custom places",
   customPlacesHint:
     "Places of your own (a venue, an office, a nickname for somewhere): every endpoint finds them like the imported ones, and region updates never touch them.",
@@ -620,35 +525,17 @@ const fr: Record<StringKey, string> = {
   appName: "GeoPol",
   signInTagline:
     "Géocodage auto-hébergé : autocomplétion, recherche et géocodage inverse sur les données OpenStreetMap.",
-  signInWith: "Continuer avec {name}",
-  devSignIn: "Connexion de développement",
   overview: "Vue d'ensemble",
   regions: "Régions",
   playground: "Bac à sable",
   apiKeys: "Clés d'API",
   docs: "Documentation de l'API",
-  settings: "Réglages",
   service: "Service",
-  search: "Rechercher",
   searchPlaceholder: "Rechercher des pages, régions, lieux, réglages…",
-  toggleSidebar: "Afficher / masquer la barre latérale",
-  togglePanel: "Afficher / masquer le panneau latéral",
-  signOut: "Se déconnecter",
-  pages: "Pages",
   places: "Lieux",
-  noResults: "Aucun résultat",
-  loading: "Chargement…",
-  close: "Fermer",
-  cancel: "Annuler",
-  create: "Créer",
-  delete: "Supprimer",
   edit: "Modifier",
   remove: "Retirer",
-  save: "Enregistrer",
-  saved: "Enregistré",
   done: "Terminé",
-  copy: "Copier",
-  copied: "Copié",
   download: "Téléchargement",
   name: "Nom",
   never: "jamais",
@@ -665,8 +552,6 @@ const fr: Record<StringKey, string> = {
   requestsToday: "Requêtes aujourd'hui",
   ofTotal: "sur {n}",
   placesHint: "{features} nommés, {addresses} adresses",
-  refresh: "Actualiser",
-  updatedAt: "Mis à jour {time}",
   requestsLast7Days: "7 derniers jours",
   requestsLast30Days: "30 derniers jours",
   yesterdayN: "Hier : {n}",
@@ -916,7 +801,6 @@ const fr: Record<StringKey, string> = {
   wNearHint: "Quand une requête donne lat et lon.",
   nearKm: "La proximité s'estompe sur",
   nearKmHint: "Au-delà de cette distance, être proche ne compte presque plus.",
-  data: "Données",
   dataHint:
     "Valeurs par défaut des nouveaux imports, et mises à jour automatiques.",
   keepLanguagesHint:
@@ -932,60 +816,13 @@ const fr: Record<StringKey, string> = {
   dumpVersion: "Version des fichiers",
   dumpVersionHint:
     "Le format des fichiers Photon (1.0). À changer seulement quand le catalogue passe à un nouveau format.",
-  profile: "Profil",
   profileHint: "Votre compte sur ce serveur GeoPol.",
-  preferences: "Préférences",
   preferencesHint: "L'apparence du tableau de bord, gardée sur cet appareil.",
-  security: "Sécurité",
   securityHint:
     "Vous vous connectez avec {name}, qui gère aussi l'authentification à deux facteurs. Voici les appareils connectés à GeoPol.",
-  shortcuts: "Raccourcis",
-  users: "Utilisateurs",
-  about: "À propos",
-  username: "Nom d'utilisateur",
-  usernameHint: "Le nom de votre compte, issu de l'authentification unique.",
-  nameLabel: "Nom",
   displayName: "Nom",
-  emailLabel: "E-mail",
-  emailHint: "Sert à retrouver votre compte d'authentification unique.",
-  deleteAccount: "Supprimer le compte",
   deleteAccountHint:
     "Supprime votre compte du tableau de bord. Les régions et les clés restent. C'est irréversible.",
-  typeToConfirm: "Tapez {word} pour confirmer",
-  appearance: "Apparence",
-  themeSystem: "Système",
-  themeLight: "Clair",
-  themeDark: "Sombre",
-  themeRosepine: "Rosé Pine",
-  themeRosepineDawn: "Rosé Pine Dawn",
-  manageThemes: "Créer et modifier des thèmes",
-  manageThemesHint:
-    "Vos propres thèmes se créent sur prefs.bayfield.dev et apparaissent dans toutes les applications.",
-  languageLabel: "Langue",
-  automatic: "Automatique",
-  prefsTitle: "Partagé avec mes autres applications",
-  prefsLabel: "Thème et langue",
-  prefsHint:
-    "Suivre ce que vous choisissez dans n'importe quelle application bayfield.dev, ici et sur vos autres appareils.",
-  prefsConnected: "Synchronisé avec prefs.bayfield.dev en tant que {email}.",
-  prefsApprove:
-    "Validez dans le navigateur qui vient de s'ouvrir, puis revenez ici.",
-  prefsOffline:
-    "prefs.bayfield.dev est injoignable pour l'instant : les changements seront envoyés plus tard.",
-  prefsConnect: "Connecter",
-  prefsDisconnect: "Déconnecter",
-  sessions: "Appareils connectés",
-  thisDevice: "Cet appareil",
-  lastActiveAt: "Actif {when}",
-  signOutDevice: "Déconnecter",
-  sessionsProtected:
-    "Une session ouverte depuis moins de 72 heures ne peut pas déconnecter les plus anciennes. Utilisez l'un de vos appareils plus anciens, ou réessayez plus tard.",
-  sessionDuration: "Rester connecté sur cet appareil",
-  sessionDurationHint:
-    "Durée sans activité avant de devoir se reconnecter, dans la limite de {days} jours après la connexion. Choisissez une durée courte sur un ordinateur partagé.",
-  sessionDay: "{count} jour",
-  sessionDays: "{count} jours",
-  signOutOthers: "Déconnecter les autres appareils",
   usersHint:
     "Tous les comptes du tableau de bord. Les admins gèrent régions, clés et réglages ; les autres consultent.",
   adminsFromGroups:
@@ -1005,41 +842,13 @@ const fr: Record<StringKey, string> = {
   signOutEverywhere: "Déconnecter partout",
   deleteUser: "Supprimer l'utilisateur",
   deleteUserConfirm: "Supprime le compte de {name}.",
-  newUser: "Nouvel utilisateur",
-  newUserHint:
-    "La personne se connecte avec {name} : le compte est associé à la première connexion avec cet e-mail ou ce nom d'utilisateur.",
-  userCreated: "Utilisateur créé",
-  version: "Version {version}",
-  updateShort: "Mise à jour disponible",
   aboutText:
     "Géocodage auto-hébergé : autocomplétion, recherche et géocodage inverse sur les données OpenStreetMap, avec PostGIS.",
-  updates: "Mises à jour",
-  updateCheckOff:
-    "La vérification des mises à jour est désactivée sur ce serveur (UPDATE_CHECK).",
-  checkingUpdates: "Recherche de mises à jour…",
   updateAvailable: "GeoPol {version} est disponible.",
-  updateCheckFailed: "Impossible de vérifier les mises à jour.",
-  upToDate: "Vous avez la dernière version.",
-  noReleases: "Aucune version publiée pour l'instant.",
-  updateHowTo: "Récupérez la dernière image et redémarrez pour mettre à jour.",
-  lastChecked: "vérifié {when}",
-  whatsNew: "Nouveautés",
-  checkForUpdates: "Rechercher des mises à jour",
-  allVersions: "Toutes les versions",
-  releaseNotes: "Versions",
   mapData: "Données",
   mapDataText:
     "© contributeurs OpenStreetMap (ODbL), préparées par GraphHopper pour Photon. Fonds de carte © CARTO.",
-  sourceCode: "Code source",
-  scSearch: "Rechercher",
   scNewKey: "Nouvelle clé d'API",
-  scSidebar: "Afficher/masquer la barre latérale",
-  scPanel: "Afficher/masquer le panneau latéral",
-  scClose: "Fermer / annuler",
-  justNow: "à l'instant",
-  minutesAgo: "il y a {n} min",
-  hoursAgo: "il y a {n} h",
-  daysAgo: "il y a {n} jours",
   customPlaces: "Lieux personnalisés",
   customPlacesHint:
     "Vos propres lieux (une salle, un bureau, un surnom pour un endroit) : tous les points d'accès les trouvent comme les lieux importés, et les mises à jour des régions n'y touchent pas.",
@@ -1225,140 +1034,4 @@ const fr: Record<StringKey, string> = {
   docsDataCommunity: "Certaines régions peuvent être détenues par des serveurs tenus par d'autres personnes (nœuds communautaires, voir /v1/status). Ils reçoivent ce qui est cherché et dans quelle région, jamais votre clé ni votre adresse IP. Tant qu'ils n'ont pas gagné la confiance, la position donnée pour favoriser les lieux proches (lat et lon en autocomplétion et recherche) leur est arrondie à environ 10 km ; une recherche inverse envoie son point tel quel, puisque c'est la question. Chacune de leurs réponses est vérifiée avant d'être transmise.",
 };
 
-export type Lang = "en" | "fr";
-export type Translate = (
-  key: StringKey,
-  vars?: Record<string, string | number>,
-) => string;
-
-export function resolveLang(setting: "auto" | Lang): Lang {
-  if (setting !== "auto") return setting;
-  return navigator.language.toLowerCase().startsWith("fr") ? "fr" : "en";
-}
-
-export function makeT(lang: Lang): Translate {
-  const strings = lang === "fr" ? fr : en;
-  return (key, vars) =>
-    (strings[key] ?? key).replace(/\{(\w+)\}/g, (_, name: string) =>
-      String(vars?.[name] ?? `{${name}}`),
-    );
-}
-
-export type Formats = ReturnType<typeof makeFormats>;
-
-export function makeFormats(lang: Lang) {
-  const locale =
-    lang === "fr"
-      ? "fr-FR"
-      : navigator.language.toLowerCase().startsWith("en")
-        ? navigator.language
-        : "en-GB";
-  const mediumDate = new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
-  const number = new Intl.NumberFormat(locale);
-  const compact = new Intl.NumberFormat(locale, {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  });
-  const oneDecimal = new Intl.NumberFormat(locale, {
-    maximumFractionDigits: 1,
-  });
-  // Usage periods are UTC dates (as the server counts them), shown as such.
-  const dayMonth = new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
-  const monthYear = new Intl.DateTimeFormat(locale, {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  const shortMonth = new Intl.DateTimeFormat(locale, {
-    month: "short",
-    timeZone: "UTC",
-  });
-  const weekday = new Intl.DateTimeFormat(locale, {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  const percent = new Intl.NumberFormat(locale, {
-    style: "percent",
-    maximumFractionDigits: 1,
-  });
-  const signedPercent = new Intl.NumberFormat(locale, {
-    style: "percent",
-    maximumFractionDigits: 0,
-    signDisplay: "exceptZero",
-  });
-  const time = new Intl.DateTimeFormat(locale, {
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-  const units =
-    lang === "fr"
-      ? ["o", "Ko", "Mo", "Go", "To"]
-      : ["B", "KB", "MB", "GB", "TB"];
-
-  return {
-    locale,
-    number: (n: number) => number.format(n),
-    /** "1.2M", "4.1 k". */
-    compact: (n: number) => compact.format(n),
-    mediumDate: (t: string | Date) => mediumDate.format(new Date(t)),
-    /** A UTC day: "23 Nov". */
-    dayMonth: (day: string) => dayMonth.format(new Date(day)),
-    /** A UTC day with its weekday: "Mon, 23 Nov 2026". */
-    weekday: (day: string) => weekday.format(new Date(day)),
-    /** A UTC month: "November 2026". */
-    monthYear: (day: string) => monthYear.format(new Date(day)),
-    /** A UTC month: "Nov". */
-    shortMonth: (day: string) => shortMonth.format(new Date(day)),
-    /** "4.2%". */
-    percent: (ratio: number) => percent.format(ratio),
-    /** "+12%", "−3%", "0%". */
-    signedPercent: (ratio: number) => signedPercent.format(ratio),
-    /** A clock time: "14:05:12". */
-    time: (t: Date) => time.format(t),
-    /** "12 KB", "3.4 GB". */
-    bytes(n: number): string {
-      let i = 0;
-      while (n >= 1024 && i < units.length - 1) {
-        n /= 1024;
-        i++;
-      }
-      return `${i === 0 ? number.format(n) : oneDecimal.format(n)} ${units[i]}`;
-    },
-    /** "4.2 ms", "120 ms", "1.3 s". */
-    ms: (n: number) =>
-      n < 10
-        ? `${oneDecimal.format(n)} ms`
-        : n < 1000
-          ? `${Math.round(n)} ms`
-          : `${oneDecimal.format(n / 1000)} s`,
-    /** "45 s", "8 min", "2 h 10". */
-    duration(seconds: number): string {
-      if (seconds < 60) return `${Math.round(seconds)} s`;
-      if (seconds < 3600) return `${Math.round(seconds / 60)} min`;
-      const h = Math.floor(seconds / 3600);
-      return `${h} h ${String(Math.round((seconds % 3600) / 60)).padStart(2, "0")}`;
-    },
-    /** "5 min ago", "3 days ago". */
-    relative(t: string | Date, tr: Translate): string {
-      const diff = (Date.now() - new Date(t).getTime()) / 1000;
-      if (diff < 60) return tr("justNow");
-      if (diff < 3600) return tr("minutesAgo", { n: Math.floor(diff / 60) });
-      if (diff < 86400) return tr("hoursAgo", { n: Math.floor(diff / 3600) });
-      if (diff < 30 * 86400)
-        return tr("daysAgo", { n: Math.floor(diff / 86400) });
-      return mediumDate.format(new Date(t));
-    },
-  };
-}
+export const strings = { en, fr };

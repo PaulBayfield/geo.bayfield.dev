@@ -1,7 +1,7 @@
 // The service's settings, live: access (API keys, limits, CORS), results, ranking, data. Admins change
 // them; everyone else sees them. Each change is saved at once and applies to the next request.
 
-import { invalidate, useApi, useToast, PageHeader, Row, Switch } from "@paulbayfield/ui";
+import { invalidate, useApi, useToast, PageHeader, Row, Select, Switch } from "@paulbayfield/ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { ENDPOINTS, FORMATS, LAYERS, api, type CacheStats, type Format, type ServiceSettings } from "../../lib/api";
 import { useApp } from "../../lib/app";
@@ -375,3 +375,38 @@ export function CachePage() {
     </>
   );
 }
+
+/** Nodes (docs/distributed.md): who may join, and how a region held by several servers is shared out. */
+export function NodesSettingsPage() {
+  const { t } = useSettings();
+  const { value: v, save, readOnly } = useService("nodes");
+  return (
+    <>
+      <PageHeader title={t("nodes")} hint={t("nodeSettingsHint")} />
+      {v && (
+        <section className="settings-rows">
+          <Row label={t("registration")} hint={t("registrationHint")}>
+            {readOnly ? (
+              <span className="muted">{t(REGISTRATION[v.registration])}</span>
+            ) : (
+              <Select
+                value={v.registration}
+                label={t("registration")}
+                options={(Object.keys(REGISTRATION) as (keyof typeof REGISTRATION)[]).map((k) => [k, t(REGISTRATION[k])])}
+                onChange={(registration) => void save({ registration })}
+              />
+            )}
+          </Row>
+          <Row label={t("maxAgeDays")} hint={t("maxAgeDaysHint")}>
+            <NumberField value={v.maxAgeDays} min={0} max={365} disabled={readOnly} onSave={(maxAgeDays) => void save({ maxAgeDays })} />
+          </Row>
+          <Row label={t("spreadLoad")} hint={t("spreadLoadHint")}>
+            <Switch checked={v.spread} disabled={readOnly} onChange={(spread) => void save({ spread })} label={t("spreadLoad")} />
+          </Row>
+        </section>
+      )}
+    </>
+  );
+}
+
+export const REGISTRATION = { invite: "registrationInvite", open: "registrationOpen", closed: "registrationClosed" } as const;

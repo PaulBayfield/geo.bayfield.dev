@@ -1246,7 +1246,8 @@ code,
 }
 
 .node-card {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
   border-radius: 10px;
   padding: 14px 16px;
   margin-top: 10px;
@@ -1286,13 +1287,11 @@ code,
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--text-muted, #999);
-  opacity: 0.5;
+  background: var(--text-faint);
 }
 
 .node-dot.on {
-  background: #2bb39a;
-  opacity: 1;
+  background: var(--success);
 }
 
 .with-switch {
@@ -1326,18 +1325,18 @@ code,
 .trust-bar {
   height: 6px;
   border-radius: 3px;
-  background: var(--border);
+  background: var(--seq-empty);
   overflow: hidden;
 }
 
 .trust-bar > span {
   display: block;
   height: 100%;
-  background: #2bb39a;
+  background: var(--success);
 }
 
 .trust-bar > span.warn {
-  background: #e8a33d;
+  background: var(--warning);
 }
 
 .trust-bar > span.unknown {
@@ -1346,11 +1345,11 @@ code,
 
 .trust-history polyline {
   fill: none;
-  stroke: #2383e2;
+  stroke: var(--primary);
   stroke-width: 1.5;
 }
 
 .trust-history .trust-line {
-  stroke: var(--border);
+  stroke: var(--border-strong);
   stroke-dasharray: 3 3;
 }

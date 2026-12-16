@@ -517,6 +517,7 @@ const en = {
   docsDataText: "A server may answer some regions itself and ask other servers holding the others. The X-GeoPol-Data header lists the regions that answered and the date of their data:",
   docsDataUnavailable: "When a region a request needs has no server answering right now, the request gets a 503: try again shortly. Requests that don't need that region are unaffected.",
   docsDataCommunity: "Some regions may be held by servers other people run (community nodes, see /v1/status). They receive what's searched and in which region, never your key or IP address. Until they've earned trust, the location given to favour nearby places (lat and lon on autocomplete and search) is rounded to about 10 km for them; a reverse sends its point as it is, since that's the question. Every answer they send is checked before it's passed on.",
+  nodeSettingsHint: "Who may join as a node, and how a region held by several servers is shared out.",
 };
 
 export type StringKey = keyof typeof en;
@@ -1032,6 +1033,7 @@ const fr: Record<StringKey, string> = {
   docsDataText: "Un serveur peut répondre lui-même pour certaines régions et interroger d'autres serveurs qui détiennent les autres. L'en-tête X-GeoPol-Data liste les régions qui ont répondu et la date de leurs données :",
   docsDataUnavailable: "Quand une région dont une requête a besoin n'a aucun serveur qui répond, la requête reçoit un 503 : réessayez un peu plus tard. Les requêtes qui n'en ont pas besoin ne sont pas touchées.",
   docsDataCommunity: "Certaines régions peuvent être détenues par des serveurs tenus par d'autres personnes (nœuds communautaires, voir /v1/status). Ils reçoivent ce qui est cherché et dans quelle région, jamais votre clé ni votre adresse IP. Tant qu'ils n'ont pas gagné la confiance, la position donnée pour favoriser les lieux proches (lat et lon en autocomplétion et recherche) leur est arrondie à environ 10 km ; une recherche inverse envoie son point tel quel, puisque c'est la question. Chacune de leurs réponses est vérifiée avant d'être transmise.",
+  nodeSettingsHint: "Qui peut rejoindre comme nœud, et comment une région détenue par plusieurs serveurs est répartie.",
 };
 
 export const strings = { en, fr };

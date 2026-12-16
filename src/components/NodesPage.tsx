@@ -6,11 +6,11 @@
 import { useState } from "react";
 import { api, TRUST_PARTS, type NodeInfo, type NodeInvite, type NodesList, type ServiceSettings } from "../lib/api";
 import { useApp } from "../lib/app";
-import { ConfirmDialog, CopyButton, Dialog, Plus, Share, Switch, Trash, invalidate, useApi, useToast } from "@paulbayfield/ui";
+import { ConfirmDialog, CopyButton, Dialog, Plus, Share, Trash, invalidate, useApi, useShell, useToast } from "@paulbayfield/ui";
 import { useSettings } from "../lib/settings";
 import { Flags } from "./Flags";
+import { REGISTRATION } from "./settings/ServicePages";
 
-type Settings = ServiceSettings["nodes"];
 
 export function NodesPage() {
   const { t, f } = useSettings();
@@ -18,8 +18,8 @@ export function NodesPage() {
   const toast = useToast();
   const list = useApi<NodesList>("/app/nodes", true);
   const invites = useApi<NodeInvite[]>(admin ? "/app/nodes/invites" : null);
-  const settingsReq = useApi<ServiceSettings>("/app/settings");
-  const nodeSettings = settingsReq.data?.nodes;
+  const nodeSettings = useApi<ServiceSettings>("/app/settings").data?.nodes;
+  const { openSettings } = useShell();
   const [inviting, setInviting] = useState(false);
   const [created, setCreated] = useState<NodeInvite | null>(null);
   const [confirm, setConfirm] = useState<{ node: NodeInfo; action: "revoke" | "forget" } | null>(null);
@@ -38,16 +38,6 @@ export function NodesPage() {
       await api(`/app/nodes/${node.id}`, { method: "PATCH", body });
       invalidate("/app/regions");
       reload();
-    } catch (e) {
-      toast((e as Error).message, "error");
-    }
-  };
-
-  const saveSettings = async (patch: Partial<Settings>) => {
-    try {
-      await api("/app/settings/nodes", { method: "PATCH", body: { ...nodeSettings, ...patch } });
-      invalidate("/app/settings");
-      settingsReq.reload();
     } catch (e) {
       toast((e as Error).message, "error");
     }
@@ -89,42 +79,17 @@ export function NodesPage() {
       </section>
 
       {nodeSettings && (
-        <section className="settings-rows">
-          <h2 className="section-title">{t("nodeSettings")}</h2>
-          <label className="field">
-            {t("registration")}
-            <select className="text-field" value={nodeSettings.registration} disabled={!admin} onChange={(e) => void saveSettings({ registration: e.target.value as Settings["registration"] })}>
-              <option value="invite">{t("registrationInvite")}</option>
-              <option value="open">{t("registrationOpen")}</option>
-              <option value="closed">{t("registrationClosed")}</option>
-            </select>
-            <span className="small muted">{t("registrationHint")}</span>
-          </label>
-          <label className="field">
-            {t("maxAgeDays")}
-            <input
-              className="text-field"
-              type="number"
-              min={0}
-              max={365}
-              defaultValue={nodeSettings.maxAgeDays}
-              key={nodeSettings.maxAgeDays}
-              disabled={!admin}
-              onBlur={(e) => {
-                const n = Number(e.target.value);
-                if (Number.isInteger(n) && n >= 0 && n <= 365 && n !== nodeSettings.maxAgeDays) void saveSettings({ maxAgeDays: n });
-              }}
-            />
-            <span className="small muted">{t("maxAgeDaysHint")}</span>
-          </label>
-          <div className="field">
-            <span className="with-switch">
-              <Switch checked={nodeSettings.spread} disabled={!admin} label={t("spreadLoad")} onChange={(spread) => void saveSettings({ spread })} />
-              {t("spreadLoad")}
-            </span>
-            <span className="small muted">{t("spreadLoadHint")}</span>
-          </div>
-        </section>
+        <div className="callout info">
+          <Share size={16} />
+          <span>
+            {[t("registration") + ": " + t(REGISTRATION[nodeSettings.registration]), nodeSettings.maxAgeDays > 0 && `${t("maxAgeDays")}: ${nodeSettings.maxAgeDays}`, nodeSettings.spread && t("spreadLoad")]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+          <button className="link-button" onClick={() => openSettings("nodes")}>
+            {t("changeAccess")}
+          </button>
+        </div>
       )}
 
       {admin && (

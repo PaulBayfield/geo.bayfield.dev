@@ -108,6 +108,79 @@ export interface Region {
   bytes: number;
   /** ISO codes of the countries it holds (lowercase). */
   countries: string[];
+  /** Which server holds it: "local" (this one) or a node's id; a region on two servers has two rows. */
+  server: string;
+  serverName: string | null;
+  serverStatus: "active" | "suspended";
+}
+
+/** A region as a node reports it. */
+export interface NodeRegion {
+  id: string;
+  name: string;
+  dumpDate: string | null;
+  features: number;
+  addresses: number;
+  bytes?: number;
+  countries: string[];
+}
+
+/** A node, as /app/nodes lists it (docs/distributed.md). */
+export interface NodeInfo {
+  id: string;
+  name: string;
+  fingerprint: string;
+  kind: "own" | "public";
+  status: "pending" | "active" | "suspended" | "revoked";
+  contact: string;
+  version: string;
+  protocol: number;
+  capacity: { cpus?: number; memoryBytes?: number; databaseBytes?: number };
+  regions: NodeRegion[];
+  /** Regions an admin chose not to serve from it. */
+  disabledRegions: string[];
+  address: string;
+  createdAt: string;
+  approvedAt: string | null;
+  lastSeenAt: string | null;
+  connected: boolean;
+  connectedSince: string | null;
+  latencyMs: number | null;
+  /** Trust score, 0–100 (null: not scored yet), its parts (null: nothing measured), and why the score
+   * changed its status, if it did. */
+  score: number | null;
+  scoreParts: Partial<Record<TrustPart, number | null>>;
+  statusReason: string | null;
+  /** Daily scores, last 30 days. */
+  history: { day: string; score: number }[];
+  /** Regions too big for its score (community nodes): not served for now. */
+  tooBig: string[];
+}
+
+export const TRUST_PARTS = ["availability", "speed", "valid", "probes", "freshness", "history"] as const;
+export type TrustPart = (typeof TRUST_PARTS)[number];
+
+export interface NodesList {
+  /** FEDERATION_PORT is set. */
+  enabled: boolean;
+  port: number | null;
+  /** Where nodes reach the core (written into invite codes). */
+  address: string | null;
+  fingerprint: string | null;
+  protocol: number;
+  nodes: NodeInfo[];
+}
+
+/** An invite code for a new node: shown once, when made. */
+export interface NodeInvite {
+  id: string;
+  kind: "own" | "public";
+  note: string;
+  createdAt: string;
+  expiresAt: string;
+  usedAt: string | null;
+  usedBy: string | null;
+  code?: string;
 }
 
 /** A region that can be installed (GraphHopper's Photon dumps). */
@@ -145,6 +218,9 @@ export interface Job {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** The node it runs on (null: this server), and its name. */
+  nodeId: string | null;
+  nodeName: string | null;
 }
 
 export interface ApiKey {
@@ -206,6 +282,7 @@ export interface ServiceSettings {
   /** Results never returned: OSM ids ("N123", "X4" for a custom place) and name patterns ("*test*"). */
   blocklist: { ids: string[]; names: string[] };
   cache: { enabled: boolean; ttlSeconds: number; maxEntries: number };
+  nodes: { maxAgeDays: number; spread: boolean; registration: "open" | "invite" | "closed" };
 }
 
 export interface CacheStats {

@@ -32,10 +32,12 @@ import { forgetKeys, latencyStats, newKey, type ApiKey } from "./access.ts";
 import { ENDPOINTS, settings, updateSettings } from "./settings.ts";
 import { find, reverse, toResults } from "./geocode.ts";
 import { catalog } from "./import/catalog.ts";
-import { cancel, enqueue, liveProgress, remove } from "./import/jobs.ts";
+import { cancel, enqueue, LOCAL, liveJobs, liveProgress, remove, setAutoUpdate } from "./import/jobs.ts";
+import type { HeldRegion } from "./federation/protocol.ts";
 import { regionSizes } from "./import/run.ts";
 import { cacheStats, resetCache } from "./cache.ts";
 import { places } from "./places.ts";
+import { nodesApi } from "./federation/routes.ts";
 
 export const api = new Hono<AppEnv>();
 
@@ -85,9 +87,11 @@ api.get("/overview", async (c) => {
 
 // ---------- Regions, the catalog, imports ----------
 
+// The regions each server holds: this one's, from its database, and each node's (not revoked or
+// pending), from what it last reported. One row per region and server ("server": "local" or a node id).
 api.get("/regions", async (c) => {
   // The countries a region holds, from its own country and state areas (a few rows each, by index).
-  const [regions, sizes] = await Promise.all([
+  const [regions, sizes, nodes] = await Promise.all([
     sql`
       SELECT r.*, array(
         SELECT DISTINCT f.country_code FROM features f
@@ -95,11 +99,36 @@ api.get("/regions", async (c) => {
       ) AS countries
       FROM regions r ORDER BY r.name`,
     regionSizes(),
+    sql<{ id: string; name: string; status: string; regions: HeldRegion[] }[]>`
+      SELECT id, name, status, regions FROM nodes WHERE status IN ('active', 'suspended') ORDER BY created_at`,
   ]);
-  return c.json(
-    regions.map((r) => ({ ...r, bytes: sizes[r.id as string] ?? 0 })),
-  );
+  return c.json([
+    ...regions.map((r) => ({ ...r, bytes: sizes[r.id as string] ?? 0, server: LOCAL, serverName: null, serverStatus: "active" })),
+    ...nodes.flatMap((n) =>
+      n.regions.map((r) => ({
+        id: r.id,
+        name: r.name,
+        path: "",
+        sourceUrl: "",
+        dumpDate: r.dumpDate,
+        importedAt: r.importedAt,
+        features: r.features,
+        addresses: r.addresses,
+        languages: r.languages ?? [],
+        houseNumbers: r.houseNumbers ?? true,
+        autoUpdate: r.autoUpdate ?? false,
+        bytes: r.bytes ?? 0,
+        countries: r.countries,
+        server: n.id,
+        serverName: n.name,
+        serverStatus: n.status,
+      })),
+    ),
+  ].sort((a, b) => String((a as { name: string }).name).localeCompare(String((b as { name: string }).name)) || (a.server === LOCAL ? -1 : b.server === LOCAL ? 1 : 0)));
 });
+
+/** The server a region action is for: ?server= (default: this one). */
+const serverOf = (c: Context) => c.req.query("server") || LOCAL;
 
 api.get("/catalog", async (c) => {
   const refresh = c.req.query("refresh") === "1";
@@ -116,8 +145,9 @@ api.post("/regions/:id/install", admin, async (c) => {
     : undefined;
   const houseNumbers =
     typeof b.houseNumbers === "boolean" ? b.houseNumbers : undefined;
+  const server = typeof b.server === "string" && b.server ? b.server : LOCAL;
   return c.json(
-    await enqueue(idOf(c), c.get("user").id, { languages, houseNumbers }),
+    await enqueue(idOf(c), c.get("user").id, { languages, houseNumbers, server }),
     201,
   );
 });
@@ -125,24 +155,24 @@ api.post("/regions/:id/install", admin, async (c) => {
 api.patch("/regions/:id", admin, async (c) => {
   const b = await body(c);
   if (typeof b.autoUpdate !== "boolean") throw bad();
-  await sql`UPDATE regions SET auto_update = ${b.autoUpdate} WHERE id = ${idOf(c)}`;
+  await setAutoUpdate(idOf(c), serverOf(c), b.autoUpdate);
   return c.json({ ok: true });
 });
 
 api.delete("/regions/:id", admin, async (c) => {
-  await remove(idOf(c));
+  await remove(idOf(c), serverOf(c));
   return c.json({ ok: true });
 });
 
 api.get("/jobs", async (c) => {
-  const jobs = await sql`SELECT * FROM jobs ORDER BY id DESC LIMIT 50`;
-  const live = liveProgress();
+  const jobs = await sql`
+    SELECT j.*, n.name AS node_name FROM jobs j LEFT JOIN nodes n ON n.id = j.node_id ORDER BY j.id DESC LIMIT 50`;
+  const live = liveJobs();
   return c.json(
-    jobs.map((j) =>
-      live && j.id === String(live.id)
-        ? { ...j, progress: live.progress ?? j.progress }
-        : j,
-    ),
+    jobs.map((j) => {
+      const progress = live.get(Number(j.id));
+      return progress ? { ...j, progress } : j;
+    }),
   );
 });
 
@@ -282,6 +312,7 @@ api.patch("/settings/:section", admin, async (c) =>
 // ---------- Custom places, the response cache ----------
 
 api.route("/places", places);
+api.route("/nodes", nodesApi);
 
 api.get("/cache", (c) => c.json(cacheStats()));
 

@@ -2,7 +2,7 @@
 // Everything about the geocoding itself (regions, API keys, limits, ranking…) is set live in the
 // dashboard and kept in the database (see settings.ts): this is only what the server needs to start.
 
-import { availableParallelism } from "node:os";
+import { availableParallelism, hostname } from "node:os";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -23,7 +23,17 @@ const list = (name: string) =>
     .map((s) => s.trim())
     .filter(Boolean);
 
-export const PUBLIC_URL = required("PUBLIC_URL").replace(/\/+$/, "");
+/**
+ * What this server is (docs/distributed.md): the core (the API, the dashboard, and a node of its own)
+ * or a node (holds regions and answers the core's queries; no dashboard, no public port).
+ */
+export const ROLE = (() => {
+  const v = (process.env.GEOPOL_ROLE ?? "core").trim().toLowerCase();
+  if (v !== "core" && v !== "node") throw new Error("GEOPOL_ROLE is core or node");
+  return v;
+})();
+
+export const PUBLIC_URL = (ROLE === "core" ? required("PUBLIC_URL") : (process.env.PUBLIC_URL ?? "http://localhost")).replace(/\/+$/, "");
 export const PORT = Number(process.env.PORT ?? 8840);
 export const DATABASE_URL = required("DATABASE_URL");
 export const DIST_DIR = resolve(process.env.DIST_DIR ?? resolve(import.meta.dirname, "../../dist"));
@@ -49,12 +59,13 @@ export const UPDATE_CHECK = flag("UPDATE_CHECK", true);
  */
 export const DEV_LOGIN_USER = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(PUBLIC_URL) ? process.env.DEV_LOGIN_USER?.trim() || null : null;
 
-if (!process.env.OIDC_ISSUER && !DEV_LOGIN_USER) {
+if (ROLE === "core" && !process.env.OIDC_ISSUER && !DEV_LOGIN_USER) {
   throw new Error("Set OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET: the GeoPol dashboard signs in through your identity provider (see server/.env.example)");
 }
 
 /** Sign in with Authentik (or any OIDC provider): the only way into the dashboard. */
-export const oidc = process.env.OIDC_ISSUER
+export const oidc =
+  ROLE === "core" && process.env.OIDC_ISSUER
   ? {
       issuer: process.env.OIDC_ISSUER.trim()
         .replace(/^["']|["']$/g, "")
@@ -115,3 +126,68 @@ export const umami = (() => {
     domains: list("UMAMI_DOMAINS"),
   };
 })();
+
+// ---------- Nodes (docs/distributed.md) ----------
+
+/**
+ * The core: the port nodes connect to (TLS 1.3, ML-KEM-768 and ML-DSA-65 only). Unset: no nodes, the
+ * core answers from its own database alone.
+ */
+export const FEDERATION_PORT = (() => {
+  const v = process.env.FEDERATION_PORT?.trim();
+  if (ROLE !== "core" || !v) return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error("FEDERATION_PORT should be a port number");
+  return n;
+})();
+
+/** The core: how long it waits for a node's answer before giving up (503). */
+export const NODE_TIMEOUT_MS = Math.max(100, Number(process.env.NODE_TIMEOUT_MS || 2000));
+
+/**
+ * The core: the address nodes reach it at (host:port), written into invite codes. Default: the public
+ * URL's host and FEDERATION_PORT.
+ */
+export const FEDERATION_ADDRESS =
+  process.env.FEDERATION_ADDRESS?.trim() || (FEDERATION_PORT && PUBLIC_URL ? `${new URL(PUBLIC_URL).hostname}:${FEDERATION_PORT}` : null);
+
+/** An invite code: "geopol-invite-" and base64url JSON of the core's address, fingerprint and a secret. */
+export const INVITE_PREFIX = "geopol-invite-";
+
+export function decodeInvite(code: string): { address: string; fingerprint: string; secret: string } | null {
+  if (!code.startsWith(INVITE_PREFIX)) return null;
+  try {
+    const v = JSON.parse(Buffer.from(code.slice(INVITE_PREFIX.length), "base64url").toString("utf8")) as Record<string, unknown>;
+    if (typeof v.a !== "string" || typeof v.f !== "string" || typeof v.s !== "string") return null;
+    return { address: v.a, fingerprint: v.f, secret: v.s };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A node: the core it connects to, pinned by its certificate's fingerprint, and how it introduces itself.
+ * NODE_INVITE (an invite code from the core's Nodes page) gives the address and fingerprint, and lets a
+ * new node in; CORE_ADDRESS and CORE_FINGERPRINT, if set, win.
+ */
+export const nodeConfig =
+  ROLE === "node"
+    ? (() => {
+        const inviteCode = process.env.NODE_INVITE?.trim() ?? "";
+        const invite = inviteCode ? decodeInvite(inviteCode) : null;
+        if (inviteCode && !invite) throw new Error(`NODE_INVITE isn't an invite code (they start with ${INVITE_PREFIX})`);
+        const address = process.env.CORE_ADDRESS?.trim() || invite?.address || required("CORE_ADDRESS");
+        const m = /^\[?([^\]]+?)\]?:(\d+)$/.exec(address);
+        if (!m) throw new Error("CORE_ADDRESS is the core's host and federation port, e.g. geo.example.com:8841");
+        const fingerprint = (process.env.CORE_FINGERPRINT?.trim() || invite?.fingerprint || required("CORE_FINGERPRINT")).toLowerCase();
+        if (!/^sha384:[0-9a-f]{96}$/.test(fingerprint)) throw new Error("CORE_FINGERPRINT is sha384: and 96 hex digits, as the core shows it (in its log, or Nodes)");
+        return {
+          host: m[1],
+          port: Number(m[2]),
+          fingerprint,
+          name: (process.env.NODE_NAME?.trim() || hostname()).slice(0, 64),
+          contact: (process.env.NODE_CONTACT?.trim() ?? "").slice(0, 200),
+          invite: invite?.secret ?? "",
+        };
+      })()
+    : null;

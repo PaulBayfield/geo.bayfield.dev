@@ -1,7 +1,7 @@
 // GeoPol's rows in the shared sidebar: the pages (with their number key), then the installed regions.
 
 import type { ReactNode } from "react";
-import { BookOpen, Crosshair, Gauge, Globe, Key, MapPin, SidebarGroup, SidebarNav, SidebarRow, SidebarScroll, useApi } from "@paulbayfield/ui";
+import { BookOpen, Crosshair, Gauge, Globe, Key, MapPin, Share, SidebarGroup, SidebarNav, SidebarRow, SidebarScroll, useApi } from "@paulbayfield/ui";
 import type { Region } from "../lib/api";
 import { useApp } from "../lib/app";
 import type { Page } from "../lib/router";
@@ -16,12 +16,15 @@ export const NAV: { page: Page; label: StringKey; icon: ReactNode; key: string }
   { page: "places", label: "customPlaces", icon: <MapPin />, key: "4" },
   { page: "keys", label: "apiKeys", icon: <Key />, key: "5" },
   { page: "docs", label: "docs", icon: <BookOpen />, key: "6" },
+  { page: "nodes", label: "nodes", icon: <Share />, key: "7" },
 ];
 
 export function GeoSidebar() {
   const { t, f } = useSettings();
   const { route, navigate, jobs } = useApp();
-  const regions = useApi<Region[]>("/app/regions", true).data;
+  // A region held by several servers (docs/distributed.md) is listed once, with the size of all its copies.
+  const rows = useApi<Region[]>("/app/regions", true).data;
+  const regions = rows && [...rows.reduce((m, r) => m.set(r.id, m.has(r.id) ? { ...m.get(r.id)!, bytes: m.get(r.id)!.bytes + r.bytes } : r), new Map<string, Region>()).values()];
   const busy = new Set((jobs ?? []).filter((j) => j.status === "running" || j.status === "queued").map((j) => j.region));
   const toRegions = () => navigate({ name: "regions" });
 

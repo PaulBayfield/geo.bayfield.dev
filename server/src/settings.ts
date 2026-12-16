@@ -79,6 +79,20 @@ export interface Settings {
     /** At most this many answers kept (the least recently used go first). */
     maxEntries: number;
   };
+  nodes: {
+    /**
+     * A region held by several servers: holders whose dump is this many days older than the newest
+     * one only answer when the fresher ones can't (docs/distributed.md).
+     */
+    maxAgeDays: number;
+    /** Among equally fresh holders: take turns (true) or ask the fastest (false). */
+    spread: boolean;
+    /**
+     * Who may connect as a new node: anyone (then pending until approved), only with an invite code,
+     * or nobody (known nodes still connect).
+     */
+    registration: "open" | "invite" | "closed";
+  };
 }
 
 export const DEFAULTS: Settings = {
@@ -89,6 +103,7 @@ export const DEFAULTS: Settings = {
   text: { synonyms: [] },
   blocklist: { ids: [], names: [] },
   cache: { enabled: true, ttlSeconds: 300, maxEntries: 5000 },
+  nodes: { maxAgeDays: 14, spread: false, registration: "invite" },
 };
 
 let current: Settings = structuredClone(DEFAULTS);
@@ -202,6 +217,15 @@ function validate<K extends keyof Settings>(key: K, input: Record<string, unknow
         enabled: bool(merged.enabled, "Cache"),
         ttlSeconds: num(merged.ttlSeconds, 1, 86_400, "Cache duration"),
         maxEntries: num(merged.maxEntries, 100, 1_000_000, "Cached answers"),
+      } as Settings[K];
+    case "nodes":
+      return {
+        maxAgeDays: num(merged.maxAgeDays, 0, 365, "Maximum age"),
+        spread: bool(merged.spread, "Spread the load"),
+        registration: (() => {
+          if (!["open", "invite", "closed"].includes(merged.registration as string)) throw bad("Registration is open, invite or closed");
+          return merged.registration;
+        })(),
       } as Settings[K];
   }
   throw bad("Unknown settings");

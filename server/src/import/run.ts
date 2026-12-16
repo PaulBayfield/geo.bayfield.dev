@@ -133,7 +133,7 @@ async function download(url: string, file: string, signal: AbortSignal, onBytes:
  * The lines of a JSON Lines stream, split on line feeds only. (readline also breaks on a lone carriage
  * return, and some OSM names contain one: France's dump has a hotel whose name readline cut in two.)
  */
-async function* jsonLines(input: AsyncIterable<Buffer>): AsyncGenerator<string> {
+export async function* jsonLines(input: AsyncIterable<Buffer>): AsyncGenerator<string> {
   const decoder = new TextDecoder("utf-8");
   let rest = "";
   for await (const chunk of input) {
@@ -395,6 +395,29 @@ export async function removeRegion(region: string) {
     }
     await tx`DELETE FROM regions WHERE id = ${region}`;
   });
+}
+
+/**
+ * At startup: the half-filled tables of imports that were running when the server stopped (they'd
+ * take disk until the region's next import). A table still in use (an `npm run import` running in
+ * another process) holds a lock: it's left alone.
+ */
+export async function dropLeftovers() {
+  const tables = await sql<{ name: string }[]>`
+    SELECT c.relname AS name FROM pg_class c
+    WHERE c.relkind = 'r' AND c.relname ~ '^(features|addresses)_r_.*_new$'
+      AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = c.oid)`;
+  for (const t of tables) {
+    try {
+      await sql.begin(async (tx) => {
+        await tx`SET LOCAL lock_timeout = '1s'`;
+        await tx`DROP TABLE IF EXISTS ${tx(t.name)}`;
+      });
+      console.log(`Dropped ${t.name}, left by an import that didn't finish`);
+    } catch {
+      // In use: an import is running.
+    }
+  }
 }
 
 /** Disk used by each region (its two tables and their indexes). */

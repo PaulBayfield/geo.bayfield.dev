@@ -1,15 +1,20 @@
 // Geocoding: autocomplete (as you type), search (full words, filters), reverse (a point to an address).
 //
-// Text queries match the features' search vectors in two tiers: the important places (cities,
-// districts, landmarks, ~1% of the rows, in their own small index) and the long tail (streets, shops…)
-// capped at a few thousand candidates. A query with a house number also looks for that number on the
-// streets that matched. Too few results: a trigram search catches typos ("bruxels").
+// This is the core's side: it turns a request into questions for the nodes holding the data
+// (backend.ts; the SQL is in node/queries.ts), merges their answers, and keeps what only the core
+// knows: synonyms, the blocklist, who may see a private custom place. See docs/distributed.md.
 //
-// Benchmarks and the reasoning behind this: docs/spike.md.
+// A text query is asked word for word first. A query with a house number then looks for that number
+// on the best streets found. Too few results: a trigram search catches typos ("bruxels"). Each step is
+// decided on every node's answers together, so several nodes answer as one database would.
 
-import { CUSTOM_REGION, sql, TOP_IMPORTANCE } from "./db.ts";
+import { CUSTOM_REGION, sql } from "./db.ts";
 import { normWord, settings, type Format, type Settings } from "./settings.ts";
 import { allowedKeys } from "./places.ts";
+import { Route, regionsAt, regionsFor } from "./routing.ts";
+import { CONTAINING_LAYERS, type Hit, type Scope } from "./node/queries.ts";
+
+export type { Hit } from "./node/queries.ts";
 
 /**
  * Who's asking, for private custom places: an API key's id, null without a key, or "all" (the
@@ -17,37 +22,17 @@ import { allowedKeys } from "./places.ts";
  */
 export type Viewer = string | null | "all";
 
-/** A piece of SQL to nest in a query (postgres.js types fragments by their rows, which don't matter here). */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Fragment = any;
+/**
+ * Filled in by find and reverse when given: the regions in the answer, and the dump date of the
+ * server that answered for each (the X-GeoPol-Data header; custom places have none).
+ */
+export interface Trace {
+  data?: Map<string, string | null>;
+}
 
-export interface Hit {
-  id: string;
-  source: "feature" | "address";
-  layer: string;
-  name: string | null;
-  names: Record<string, unknown> | null;
-  housenumber: string | null;
-  street: string | null;
-  postcode: string | null;
-  district: string | null;
-  city: string | null;
-  county: string | null;
-  state: string | null;
-  addressI18n: Record<string, Record<string, string>> | null;
-  countryCode: string | null;
-  region: string;
-  osmType: string;
-  osmId: string;
-  osmKey: string;
-  osmValue: string;
-  importance: number;
-  lon: number;
-  lat: number;
-  extent: number[] | null;
-  /** Metres from the point given (reverse). */
-  distance?: number;
-  score?: number;
+function traced(hits: Hit[], route: Route, trace?: Trace) {
+  if (trace) trace.data = new Map(hits.filter((h) => h.region !== CUSTOM_REGION).map((h) => [h.region, route.dumpDate(h.region)]));
+  return hits;
 }
 
 export interface Filters {
@@ -64,6 +49,7 @@ export interface Filters {
   tags?: string[];
   /** Who's asking (private places); without it, only what any caller may see. */
   viewer?: Viewer;
+  trace?: Trace;
 }
 
 /** Lowercase, accents off, split into words (letters and digits only, so they're safe in a tsquery). */
@@ -122,36 +108,31 @@ function allowed(h: Hit, viewer: Viewer = null): boolean {
   return true;
 }
 
-const FEATURE_FIELDS = sql`
-  id::text, 'feature' AS source, layer, name, names, housenumber, street, postcode, district, city, county, state, address_i18n,
-  country_code, region, osm_type, osm_id::text, osm_key, osm_value, importance, ST_X(centroid) AS lon, ST_Y(centroid) AS lat, extent`;
+// ---------- Merging the nodes' answers ----------
 
-const ADDRESS_FIELDS = sql`
-  a.id::text, 'address' AS source, 'house' AS layer, NULL AS name, NULL::jsonb AS names, a.housenumber, a.street, a.postcode, a.district,
-  a.city, a.county, a.state, a.address_i18n, a.country_code, a.region, a.osm_type, a.osm_id::text, a.osm_key, a.osm_value, a.importance,
-  ST_X(a.centroid) AS lon, ST_Y(a.centroid) AS lat, NULL::real[] AS extent`;
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/**
+ * Ties, broken the same way everywhere (the nodes' SQL does too): by OSM id, as a number, then type.
+ * So equal scores come out in the same order whichever server holds the places.
+ */
+const byOsm = (a: Hit, b: Hit) => a.osmId.length - b.osmId.length || byText(a.osmId, b.osmId) || byText(a.osmType, b.osmType);
+const byScore = (a: Hit, b: Hit) => (b.score ?? 0) - (a.score ?? 0) || byOsm(a, b);
+const byDistance = (a: Hit, b: Hit) => (a.distance ?? 0) - (b.distance ?? 0) || byOsm(a, b);
+/** House numbers: their street's rank, then the shortest number ("16" before "16a"). */
+const byStreet = (a: Hit, b: Hit) =>
+  (a.streetRank ?? 0) - (b.streetRank ?? 0) ||
+  (a.housenumber ?? "").length - (b.housenumber ?? "").length ||
+  byText(a.housenumber ?? "", b.housenumber ?? "") ||
+  byOsm(a, b);
+/** Areas: the smallest layer first, then the smallest area. */
+const byArea = (a: Hit, b: Hit) => CONTAINING_LAYERS.indexOf(a.layer) - CONTAINING_LAYERS.indexOf(b.layer) || (a.area ?? 0) - (b.area ?? 0) || byOsm(a, b);
 
-/** How many matches of the long tail (streets, shops…) are scored at most: common words ("rue") match far more. */
-const TAIL_CANDIDATES = 3000;
-
-function filterSql(f: Filters) {
-  const layers = f.layers?.length ? f.layers : settings().results.layers;
-  let out = sql`AND layer = ANY(${layers})`;
-  if (f.countries?.length) out = sql`${out} AND country_code = ANY(${f.countries})`;
-  if (f.bbox) out = sql`${out} AND centroid && ST_MakeEnvelope(${f.bbox[0]}, ${f.bbox[1]}, ${f.bbox[2]}, ${f.bbox[3]}, 4326)`;
-  for (const tag of f.tags ?? []) {
-    const not = tag.startsWith("!");
-    const [key, value] = tag.replace(/^!/, "").split(":");
-    const match = value ? sql`(osm_key = ${key} AND osm_value = ${value})` : sql`osm_key = ${key}`;
-    out = not ? sql`${out} AND NOT ${match}` : sql`${out} AND ${match}`;
-  }
-  return out;
-}
-
-function nearBonus(near?: { lat: number; lon: number }) {
-  const r = settings().ranking;
-  if (!near || !r.near) return sql``;
-  return sql`+ ${r.near}::float8 * exp(-ST_Distance(centroid::geography, ST_SetSRID(ST_MakePoint(${near.lon}, ${near.lat}), 4326)::geography) / ${r.nearKm * 1000}::float8)`;
+/**
+ * Lists from several nodes, each in order already, as one list in that order. One list stays as the
+ * node sent it (its database's order, ties included).
+ */
+function merge(lists: Hit[][], compare: (a: Hit, b: Hit) => number, limit = Infinity): Hit[] {
+  return (lists.length === 1 ? lists[0] : lists.flat().sort(compare)).slice(0, limit);
 }
 
 /** Metres between two points (equirectangular: plenty at these distances). */
@@ -185,6 +166,8 @@ export const limitOf = (requested?: number) => {
   return Math.max(1, Math.min(requested ?? r.defaultLimit, r.maxLimit));
 };
 
+// ---------- Text search ----------
+
 /**
  * Text search. `prefix`: the last word may be unfinished (autocomplete). Every word typed must match
  * somewhere; names count most (see the ranking settings).
@@ -210,105 +193,57 @@ export async function find(q: string, f: Filters, prefix: boolean): Promise<Hit[
     const alts = synonymsOf(w);
     return alts.length ? `(${[one(w, typing, weight), ...alts.map((a) => one(a, false, weight))].join(" | ")})` : one(w, typing, weight);
   };
-  const tsquery = text.map((w, i) => term(w, i)).join(" & ");
-  const inName = text.map((w, i) => term(w, i, "A")).join(" & ");
+  const ranking = settings().ranking;
+  const layers = f.layers?.length ? f.layers : settings().results.layers;
+  const scope: Omit<Scope, "regions"> = { layers, countries: f.countries, bbox: f.bbox, tags: f.tags, near: f.near };
   const phrase = text.join(" ");
-  const r = settings().ranking;
-  const filters = filterSql(f);
-  // Scoring in two stages, so the costly part only runs on a few rows:
-  //  1. `base` (importance, every word in the name) + the name-starts-with bonus on the default name;
-  //  2. the best few rows get the bonus again on every name they have, in each kept language, punctuation
-  //     off ("Rue de la Loi - Wetstraat" is also "Rue de la Loi" in French; "Grand-Place" starts with "grand place").
-  const plainOf = (x: Fragment) => sql`regexp_replace(geo_norm(${x}), '[^[:alnum:]]+', ' ', 'g')`;
-  const prefixBonus = (names: Fragment) => sql`
-    CASE WHEN ${names} LIKE ${"%|" + phrase + "|%"} THEN ${r.prefix * 1.5}::float8
-         WHEN ${names} LIKE ${"%|" + phrase + "%"} THEN ${r.prefix}::float8
-         WHEN ${names} LIKE ${"% " + phrase + "%"} THEN ${r.prefix / 2}::float8 ELSE 0 END`;
-  const base = sql`${r.importance}::float8 * importance
-    + CASE WHEN search @@ to_tsquery('simple', ${inName}) THEN ${r.nameMatch}::float8 ELSE 0 END
-    ${nearBonus(f.near)}`;
-  const cheap = sql`${base} + ${prefixBonus(sql`('|' || ${plainOf(sql`name`)} || '|')`)}`;
-  const allNames = sql`('|' || ${plainOf(sql`name`)} || '|' || coalesce((SELECT string_agg(${plainOf(sql`v`)}, '|') FROM jsonb_each_text(names - 'alt') AS e(k, v)), '') || '|')`;
-  const shortlist = limit * 5;
-  // One or two letters only search the important places (or around the user): everything else matches.
-  const short = text.length === 1 && text[0].length < 3;
-  const around = f.near ? sql`AND centroid && ST_Expand(ST_SetSRID(ST_MakePoint(${f.near.lon}, ${f.near.lat}), 4326), 0.5)` : sql``;
-  /** Stage 2 over a shortlist from stage 1. */
-  const rescore = (shortlistSql: Fragment) => sql<Hit[]>`
-    SELECT *, base + ${prefixBonus(allNames)} AS score FROM (${shortlistSql}) s
-    ORDER BY score DESC LIMIT ${limit * 3}`;
+  // The regions this can be in, and a server for each.
+  const route = new Route(regionsFor(f));
 
-  const [top, tail] = await Promise.all([
-    rescore(sql`
-      SELECT ${FEATURE_FIELDS}, ${base} AS base
-      FROM features, to_tsquery('simple', ${tsquery}) query
-      WHERE importance >= ${TOP_IMPORTANCE} AND search @@ query ${filters}
-      ORDER BY ${cheap} DESC LIMIT ${shortlist}`),
-    short && !f.near
-      ? Promise.resolve([] as Hit[])
-      : rescore(sql`
-      SELECT ${FEATURE_FIELDS}, ${base} AS base
-      FROM (
-        SELECT * FROM features, to_tsquery('simple', ${tsquery}) query
-        WHERE importance < ${TOP_IMPORTANCE} AND search @@ query ${filters} ${short ? around : sql``}
-        LIMIT ${TAIL_CANDIDATES}
-      ) candidates
-      ORDER BY ${cheap} DESC LIMIT ${shortlist}`),
-  ]);
-  let hits = dedupe([...top, ...tail].sort((a, b) => (b.score ?? 0) - (a.score ?? 0)));
+  const exact = await route.ask((n, regions) =>
+      n.exact({
+        ...scope,
+        regions,
+        tsquery: text.map((w, i) => term(w, i)).join(" & "),
+        inName: text.map((w, i) => term(w, i, "A")).join(" & "),
+        phrase,
+        // One or two letters only search the important places (or around the user): everything else matches.
+        short: text.length === 1 && text[0].length < 3,
+        limit,
+        ranking,
+      }),
+  );
+  let hits = dedupe(exact.flat().sort(byScore));
 
   // "rue de la loi 16": the number on the streets that matched, in the order the streets ranked.
-  const layers = f.layers?.length ? f.layers : settings().results.layers;
   if (numbers.length && layers.includes("house")) {
     const streets = hits.filter((h) => h.layer === "street").slice(0, 5);
     if (streets.length) {
-      const houses = await sql<Hit[]>`
-        SELECT ${ADDRESS_FIELDS}, 2 AS score
-        FROM addresses a
-        JOIN unnest(${streets.map((s) => s.name!)}::text[], ${streets.map((s) => s.city ?? "")}::text[]) WITH ORDINALITY AS s(name, city, rank)
-          ON geo_norm(a.street) = geo_norm(s.name) AND a.city IS NOT DISTINCT FROM nullif(s.city, '')
-        WHERE a.housenumber ILIKE ${numbers[0] + "%"}
-        ORDER BY s.rank, length(a.housenumber), a.housenumber
-        LIMIT ${limit}`;
+      // Asked of the servers holding those streets only.
+      const query = { streets: streets.map((s) => ({ name: s.name!, city: s.city })), housenumber: numbers[0], limit };
+      const lists = await route.ask((n, regions) => n.houses({ ...query, regions }), streets.map((s) => s.region));
+      const houses = merge(lists, byStreet, limit);
       hits = [...houses, ...hits];
     }
   }
 
-  // Typos: nothing (or little) matched word for word. The important places first (their own small
-  // trigram index); the long tail only within 300 ms (on millions of names a vague typo can take
-  // seconds: better a miss than a slow answer).
+  // Typos: nothing (or little) matched word for word. The important places first; the long tail only
+  // when none of them is close.
   if (hits.length < Math.min(3, limit)) {
-    // Spelling: the whole name (similarity) and its best-matching words (word_similarity) together, so
-    // neither short names ("Brux" for "bruxels") nor long ones ("Cognat-Lyonne" for "lyonn") win on one
-    // measure alone; then half the usual weight of importance (Bruxelles, Lyon, and the Atomium over Atos).
-    const fuzzyScore = sql`(similarity(geo_norm(name), ${phrase}) + word_similarity(${phrase}, geo_norm(name))) / 2
-      + ${r.importance / 2}::float8 * importance ${nearBonus(f.near)}`;
-    const top = await sql<(Hit & { sim: number })[]>`
-      SELECT ${FEATURE_FIELDS}, ${fuzzyScore} AS score, similarity(geo_norm(name), ${phrase}) AS sim
-      FROM features
-      WHERE importance >= ${TOP_IMPORTANCE} AND geo_norm(name) % ${phrase} ${filters}
-      ORDER BY score DESC
-      LIMIT ${limit}`;
+    const fuzzy = (tier: "top" | "tail") => route.ask((n, regions) => n.fuzzy({ ...scope, regions, phrase, tier, limit, ranking }));
+    const top = merge(await fuzzy("top"), byScore, limit);
     // A close match among the important places is enough ("marsielle" → Marseille); otherwise look further
     // ("atomiun" → the Atomium, a landmark but not among the most important places).
-    const close = top.some((h) => h.sim >= 0.4);
+    const close = top.some((h) => (h.sim ?? 0) >= 0.4);
     if (!close) {
-      const tail = await sql
-        .begin(async (tx) => {
-          await tx`SET LOCAL statement_timeout = '300ms'`;
-          return tx<Hit[]>`
-            SELECT ${FEATURE_FIELDS}, ${fuzzyScore} AS score
-            FROM features
-            WHERE importance < ${TOP_IMPORTANCE} AND geo_norm(name) % ${phrase} ${filters}
-            ORDER BY score DESC
-            LIMIT ${limit}`;
-        })
-        .catch(() => [] as Hit[]);
-      hits = dedupe([...hits, ...[...top, ...tail].sort((a, b) => (b.score ?? 0) - (a.score ?? 0))]);
+      const tail = merge(await fuzzy("tail"), byScore, limit);
+      hits = dedupe([...hits, ...[...top, ...tail].sort(byScore)]);
     } else hits = dedupe([...hits, ...top]);
   }
-  return hits.filter((h) => allowed(h, f.viewer)).slice(0, wanted);
+  return traced(hits.filter((h) => allowed(h, f.viewer)).slice(0, wanted), route, f.trace);
 }
+
+// ---------- Reverse ----------
 
 export interface ReverseOptions {
   /** Metres. */
@@ -316,6 +251,7 @@ export interface ReverseOptions {
   limit?: number;
   layers?: string[];
   viewer?: Viewer;
+  trace?: Trace;
 }
 
 /**
@@ -325,43 +261,26 @@ export interface ReverseOptions {
 export async function reverse(lat: number, lon: number, o: ReverseOptions = {}): Promise<Hit[]> {
   const radius = o.radius ?? settings().results.reverseRadius;
   const layers = o.layers?.length ? o.layers : settings().results.layers;
-  const pt = sql`ST_SetSRID(ST_MakePoint(${lon}, ${lat}), 4326)`;
-  const want = (l: string) => layers.includes(l);
-  const areaLayers = layers.filter((l) => ["locality", "district", "city", "county", "state", "country"].includes(l));
-  const [houses, pois, streets, areas] = await Promise.all([
-    want("house")
-      ? sql<Hit[]>`
-      SELECT * FROM (
-        SELECT ${ADDRESS_FIELDS}, ST_Distance(a.centroid::geography, ${pt}::geography) AS distance
-        FROM addresses a ORDER BY a.centroid <-> ${pt} LIMIT 5
-      ) x WHERE distance <= ${radius} ORDER BY distance LIMIT 1`
-      : Promise.resolve([] as Hit[]),
-    want("house")
-      ? sql<Hit[]>`
-      SELECT * FROM (
-        SELECT ${FEATURE_FIELDS}, ST_Distance(centroid::geography, ${pt}::geography) AS distance
-        FROM features WHERE layer = 'house' AND (housenumber IS NOT NULL OR region = ${CUSTOM_REGION}) ORDER BY centroid <-> ${pt} LIMIT 5
-      ) x WHERE distance <= ${radius} ORDER BY distance LIMIT 1`
-      : Promise.resolve([] as Hit[]),
-    want("street")
-      ? sql<Hit[]>`
-      SELECT * FROM (
-        SELECT ${FEATURE_FIELDS}, ST_Distance(geom::geography, ${pt}::geography) AS distance
-        FROM features WHERE layer = 'street' AND geom IS NOT NULL ORDER BY geom <-> ${pt} LIMIT 10
-      ) x WHERE distance <= ${radius} ORDER BY distance LIMIT 1`
-      : Promise.resolve([] as Hit[]),
-    areaLayers.length
-      ? sql<Hit[]>`
-      SELECT ${FEATURE_FIELDS}, 0 AS distance
-      FROM features
-      WHERE layer = ANY(${areaLayers}) AND geom && ${pt} AND ST_Intersects(geom, ${pt})
-      ORDER BY array_position(ARRAY['locality', 'district', 'city', 'county', 'state', 'country'], layer), ST_Area(geom)`
-      : Promise.resolve([] as Hit[]),
-  ]);
+  // The regions around the point, and a server for each.
+  const route = new Route(regionsAt(lat, lon, radius));
+  const parts = await route.ask((n, regions) => n.reverse({ lat, lon, radius, layers, regions }));
   // The closer of an address and a named place with a number (a shop at that address), or a custom place.
   const ok = (h: Hit) => allowed(h, o.viewer);
-  const house = [...houses, ...pois].filter(ok).sort((a, b) => (a.distance ?? 0) - (b.distance ?? 0)).slice(0, 1);
-  return [...house, ...streets.filter(ok), ...areas.filter(ok)].slice(0, o.limit ?? 10);
+  const house = parts
+    .flatMap((p) => [...p.houses, ...p.pois])
+    .filter(ok)
+    .sort(byDistance)
+    .slice(0, 1);
+  const streets = merge(
+    parts.map((p) => p.streets),
+    byDistance,
+    1,
+  );
+  const areas = merge(
+    parts.map((p) => p.areas),
+    byArea,
+  );
+  return traced([...house, ...streets.filter(ok), ...areas.filter(ok)].slice(0, o.limit ?? 10), route, o.trace);
 }
 
 // ---------- Output ----------

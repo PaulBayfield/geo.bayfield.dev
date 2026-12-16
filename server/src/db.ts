@@ -251,6 +251,87 @@ const MIGRATIONS: string[] = [
   ALTER TABLE api_usage ADD COLUMN rejected integer NOT NULL DEFAULT 0;
   UPDATE api_usage SET rejected = errors, errors = 0;
   `,
+  /* several servers (docs/distributed.md): each server's own identity for the link between them, and on
+     the core, the nodes that connected */ `
+  -- This server's ML-DSA-65 key (PKCS #8, PEM) and self-signed certificate (DER): one row, made on first use.
+  CREATE TABLE identity (
+    one boolean PRIMARY KEY DEFAULT true CHECK (one),
+    private_key text NOT NULL,
+    certificate bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+
+  -- Nodes, known by their certificate's fingerprint. A node that connects for the first time is pending;
+  -- only active ones answer queries. A revoked one stays, so its key can't ask again.
+  CREATE TABLE nodes (
+    id text PRIMARY KEY,
+    name text NOT NULL,
+    fingerprint text NOT NULL UNIQUE,
+    certificate bytea NOT NULL,
+    kind text NOT NULL DEFAULT 'public' CHECK (kind IN ('own', 'public')),
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'suspended', 'revoked')),
+    contact text NOT NULL DEFAULT '',
+    version text NOT NULL DEFAULT '',
+    protocol integer NOT NULL DEFAULT 0,
+    -- What it said when it last connected: CPUs, memory, database size; the regions it holds.
+    capacity jsonb NOT NULL DEFAULT '{}',
+    regions jsonb NOT NULL DEFAULT '[]',
+    address text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now(),
+    approved_at timestamptz,
+    approved_by text REFERENCES users(id) ON DELETE SET NULL,
+    last_seen_at timestamptz
+  );
+  `,
+  /* imports run on the server they're for: this one (null) or a node */ `
+  ALTER TABLE jobs ADD COLUMN node_id text;
+  `,
+  /* nodes join with invite codes; an admin picks which of a node's regions it serves */ `
+  -- An invite code is shown once; only the SHA-256 of its secret is kept. One use each.
+  CREATE TABLE node_invites (
+    id text PRIMARY KEY,
+    secret_hash text NOT NULL UNIQUE,
+    kind text NOT NULL DEFAULT 'public' CHECK (kind IN ('own', 'public')),
+    note text NOT NULL DEFAULT '',
+    created_by text REFERENCES users(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    used_at timestamptz,
+    used_by text
+  );
+  ALTER TABLE nodes ADD COLUMN disabled_regions text[] NOT NULL DEFAULT '{}';
+  ALTER TABLE nodes ADD COLUMN invite_id text;
+  `,
+  /* each node's trust score (docs/distributed.md): what's measured, per day; the score and its parts;
+     the probes, known places to ask about, per region */ `
+  CREATE TABLE node_stats (
+    node_id text NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    day date NOT NULL DEFAULT current_date,
+    requests integer NOT NULL DEFAULT 0,
+    failures integer NOT NULL DEFAULT 0,
+    invalid integer NOT NULL DEFAULT 0,
+    -- Answer times: how many under 25, 50, 100, 150, 250, 500, 1000, 2000 ms, and over.
+    latency integer[] NOT NULL DEFAULT '{0,0,0,0,0,0,0,0,0}',
+    up_seconds integer NOT NULL DEFAULT 0,
+    expected_seconds integer NOT NULL DEFAULT 0,
+    probes_ok integer NOT NULL DEFAULT 0,
+    probes_failed integer NOT NULL DEFAULT 0,
+    -- The day's last score.
+    score integer,
+    PRIMARY KEY (node_id, day)
+  );
+  ALTER TABLE nodes ADD COLUMN score integer;
+  ALTER TABLE nodes ADD COLUMN score_parts jsonb NOT NULL DEFAULT '{}';
+  ALTER TABLE nodes ADD COLUMN status_reason text;
+  CREATE TABLE region_probes (
+    region text PRIMARY KEY,
+    -- Where they come from: this server's copy, one of your own nodes', or the dump itself.
+    source text NOT NULL,
+    dump_date timestamptz,
+    probes jsonb NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+  );
+  `,
 ];
 
 export async function migrate() {

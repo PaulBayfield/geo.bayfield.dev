@@ -14,6 +14,7 @@ import { PlaygroundPage } from "./components/PlaygroundPage";
 import { KeysPage } from "./components/KeysPage";
 import { DocsPage } from "./components/DocsPage";
 import { PlacesPage } from "./components/PlacesPage";
+import { NodesPage } from "./components/NodesPage";
 
 export default function App() {
   return (
@@ -88,7 +89,7 @@ function Shell({ me, setMe, router, signOut }: { me: Me; setMe: (me: Me) => void
   const search = useSearch(value);
   const lookup = usePlaceLookup(value);
 
-  const titles = { overview: t("overview"), regions: t("regions"), playground: t("playground"), places: t("customPlaces"), keys: t("apiKeys"), docs: t("docs") };
+  const titles = { overview: t("overview"), regions: t("regions"), playground: t("playground"), places: t("customPlaces"), keys: t("apiKeys"), docs: t("docs"), nodes: t("nodes") };
   const actions =
     r.name === "keys" && admin ? (
       <button className="text-button" title={`${t("newKey")} (N)`} onClick={() => setCreatingKey(true)}>
@@ -128,6 +129,7 @@ function Shell({ me, setMe, router, signOut }: { me: Me; setMe: (me: Me) => void
         {r.name === "places" && <PlacesPage creating={creatingPlace} setCreating={setCreatingPlace} />}
         {r.name === "keys" && <KeysPage creating={creatingKey} setCreating={setCreatingKey} />}
         {r.name === "docs" && <DocsPage />}
+        {r.name === "nodes" && <NodesPage />}
       </AppShell>
     </AppContext.Provider>
   );

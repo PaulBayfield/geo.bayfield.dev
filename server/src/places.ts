@@ -10,6 +10,7 @@ import { requireAdmin, type AppEnv } from "./auth.ts";
 import { clearCache } from "./cache.ts";
 import { CUSTOM_REGION, LAYERS, sql } from "./db.ts";
 import { HttpError, bad, body, str } from "./http.ts";
+import { wrote } from "./replicas.ts";
 
 export interface CustomPlace {
   id: string;
@@ -128,6 +129,8 @@ places.post("/", requireAdmin, async (c) => {
             ${f.housenumber}, ${f.street}, ${f.postcode}, ${f.district}, ${f.city}, ${f.state}, ${sql.json(extra)},
             ST_SetSRID(ST_MakePoint(${f.lon}, ${f.lat}), 4326))`;
   await loadRestrictions();
+  // Replicas answer for custom places again once they have this edit.
+  await wrote(CUSTOM_REGION);
   clearCache();
   const [row] = await sql<CustomPlace[]>`SELECT ${COLUMNS} FROM features WHERE region = ${CUSTOM_REGION} AND id = ${id}`;
   return c.json(row, 201);
@@ -154,6 +157,8 @@ places.put("/:id", requireAdmin, async (c) => {
     RETURNING id`;
   if (!rows.length) throw new HttpError(404, "This place doesn't exist");
   await loadRestrictions();
+  // Replicas answer for custom places again once they have this edit.
+  await wrote(CUSTOM_REGION);
   clearCache();
   const [row] = await sql<CustomPlace[]>`SELECT ${COLUMNS} FROM features WHERE region = ${CUSTOM_REGION} AND id = ${id}`;
   return c.json(row);
@@ -162,6 +167,8 @@ places.put("/:id", requireAdmin, async (c) => {
 places.delete("/:id", requireAdmin, async (c) => {
   await sql`DELETE FROM features WHERE region = ${CUSTOM_REGION} AND id = ${idOf(c)}`;
   await loadRestrictions();
+  // Replicas answer for custom places again once they have this edit.
+  await wrote(CUSTOM_REGION);
   clearCache();
   return c.json({ ok: true });
 });

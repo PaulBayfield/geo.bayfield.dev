@@ -9,6 +9,8 @@
 //
 // /v1/… answer in GeoPol's format, GeoJSON, Photon's GeoJSON or a compact list (?format=). Identical
 // requests within the cache's TTL get the same answer from memory (X-Cache: HIT or MISS).
+// X-GeoPol-Data says which data answered: the regions in the answer and their dump dates
+// ("europe-belgium=2026-12-07"), from whichever server held them (docs/distributed.md).
 //
 // Every endpoint goes through access.ts first: API key (when required), scopes, rate limits, quotas.
 
@@ -22,9 +24,11 @@ import {
   reverse,
   toPhoton,
   type Filters,
+  type Trace,
 } from "./geocode.ts";
+import { servedRegions } from "./routing.ts";
+import { communityAnswers } from "./federation/server.ts";
 import { bad, HttpError } from "./http.ts";
-import { sql } from "./db.ts";
 import { FORMATS, settings, type Endpoint, type Format } from "./settings.ts";
 
 export const geo = new Hono();
@@ -91,8 +95,10 @@ function filters(
   layerParam: string,
   tagParam: string,
   caller: Caller,
+  trace: Trace,
 ): Filters {
   return {
+    trace,
     viewer: caller.key?.id ?? null,
     limit: number(c, "limit", 1, 1000),
     near: point(c, false),
@@ -103,17 +109,26 @@ function filters(
   };
 }
 
+/** "europe-belgium=2026-12-07, europe-malta=2026-12-06": the regions in an answer, and their dumps. */
+const dataHeader = (t: Trace) =>
+  [...(t.data ?? [])]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([region, dump]) => (dump ? `${region}=${dump.slice(0, 10)}` : region))
+    .join(", ");
+
 // ---------- One handler around every endpoint: access, CORS, timing, counting ----------
 
 function endpoint(
   name: Endpoint,
-  run: (c: Context, caller: Caller) => Promise<unknown>,
+  run: (c: Context, caller: Caller, trace: Trace) => Promise<unknown>,
 ) {
   return async (c: Context) => {
     const started = performance.now();
     const origin = corsOrigin(c);
     if (origin) {
       c.header("Access-Control-Allow-Origin", origin);
+      // So pages calling the API can read which data answered, and whether it came from the cache.
+      c.header("Access-Control-Expose-Headers", "X-GeoPol-Data, X-Cache, Server-Timing");
       if (origin !== "*") c.header("Vary", "Origin");
     }
     let caller: Caller | null = null;
@@ -123,18 +138,21 @@ function endpoint(
       const url = new URL(c.req.url);
       // Per key too: a private custom place is only in some keys' answers.
       const key = `${caller.key?.id ?? ""}|${cacheKey(url.pathname, url.searchParams)}`;
-      let body = cached(key);
-      const hit = body !== undefined;
+      let answer = cached(key) as { body: unknown; data: string } | undefined;
+      const hit = answer !== undefined;
       if (!hit) {
-        body = await run(c, caller);
-        remember(key, body);
+        const trace: Trace = {};
+        const body = await run(c, caller, trace);
+        answer = { body, data: dataHeader(trace) };
+        remember(key, answer);
       }
+      if (answer!.data) c.header("X-GeoPol-Data", answer!.data);
       const ms = performance.now() - started;
       track(caller, name, ms, "ok");
       if (settings().cache.enabled) c.header("X-Cache", hit ? "HIT" : "MISS");
       c.header("Server-Timing", `geo;dur=${ms.toFixed(1)}`);
       c.header("Cache-Control", "no-store");
-      return c.json(body as object);
+      return c.json(answer!.body as object);
     } catch (e) {
       // A bad parameter, key or rate is the caller's doing; anything else (a 503 included) is ours.
       const refused = e instanceof HttpError && e.status < 500;
@@ -171,10 +189,10 @@ const query = (c: Context) => {
 
 geo.get(
   "/v1/autocomplete",
-  endpoint("autocomplete", async (c, caller) => {
+  endpoint("autocomplete", async (c, caller, trace) => {
     const [l, fmt] = [lang(c), format(c)];
     return formatted(
-      await find(query(c), filters(c, "layers", "tags", caller), true),
+      await find(query(c), filters(c, "layers", "tags", caller, trace), true),
       l,
       fmt,
     );
@@ -183,10 +201,10 @@ geo.get(
 
 geo.get(
   "/v1/search",
-  endpoint("search", async (c, caller) => {
+  endpoint("search", async (c, caller, trace) => {
     const [l, fmt] = [lang(c), format(c)];
     return formatted(
-      await find(query(c), filters(c, "layers", "tags", caller), false),
+      await find(query(c), filters(c, "layers", "tags", caller, trace), false),
       l,
       fmt,
     );
@@ -195,7 +213,7 @@ geo.get(
 
 geo.get(
   "/v1/reverse",
-  endpoint("reverse", async (c, caller) => {
+  endpoint("reverse", async (c, caller, trace) => {
     const p = point(c, true)!;
     const fmt = format(c);
     const hits = await reverse(p.lat, p.lon, {
@@ -203,6 +221,7 @@ geo.get(
       limit: limitOf(number(c, "limit", 1, 1000) ?? 10),
       layers: listParam(c, "layers"),
       viewer: caller.key?.id ?? null,
+      trace,
     });
     return formatted(hits, lang(c), fmt);
   }),
@@ -212,9 +231,9 @@ geo.get(
 
 geo.get(
   "/api",
-  endpoint("photon", async (c, caller) =>
+  endpoint("photon", async (c, caller, trace) =>
     toPhoton(
-      await find(query(c), filters(c, "layer", "osm_tag", caller), true),
+      await find(query(c), filters(c, "layer", "osm_tag", caller, trace), true),
       lang(c),
     ),
   ),
@@ -222,7 +241,7 @@ geo.get(
 
 geo.get(
   "/reverse",
-  endpoint("photon", async (c, caller) => {
+  endpoint("photon", async (c, caller, trace) => {
     const p = point(c, true)!;
     // Photon's radius is in kilometres.
     const km = number(c, "radius", 0.001, 100);
@@ -231,6 +250,7 @@ geo.get(
       limit: limitOf(number(c, "limit", 1, 1000) ?? 1),
       layers: listParam(c, "layer"),
       viewer: caller.key?.id ?? null,
+      trace,
     });
     return toPhoton(hits, lang(c));
   }),
@@ -241,8 +261,8 @@ geo.get(
 geo.get("/v1/status", async (c) => {
   const origin = corsOrigin(c);
   if (origin) c.header("Access-Control-Allow-Origin", origin);
-  const regions =
-    await sql`SELECT id, name, dump_date, imported_at, features, addresses FROM regions WHERE imported_at IS NOT NULL ORDER BY name`;
+  // Every region served, by this server or a node (the freshest holder's dump).
+  const regions = servedRegions();
   const a = settings().access;
   return c.json({
     ok: true,
@@ -250,5 +270,7 @@ geo.get("/v1/status", async (c) => {
       ? ["autocomplete", "search", "reverse", "photon"]
       : a.requireKeyFor,
     regions,
+    // Some regions may be answered by servers other people run (docs/distributed.md).
+    communityNodes: communityAnswers(),
   });
 });

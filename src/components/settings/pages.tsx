@@ -1,5 +1,5 @@
 // GeoPol's settings: the shared pages from @paulbayfield/ui, the service's pages (access, results,
-// ranking, synonyms, blocklist, cache, data) and, for admins, Users. And GeoPol's own shortcuts,
+// ranking, synonyms, blocklist, cache, data, nodes) and, for admins, Users. And GeoPol's own shortcuts,
 // listed with the shared ones.
 
 import {
@@ -15,6 +15,7 @@ import {
   PreferencesPage,
   ProfilePage,
   SecurityPage,
+  Share,
   ShortcutsPage,
   Shield,
   Sliders,
@@ -27,17 +28,18 @@ import {
 import type { AppContextValue } from "../../lib/app";
 import { useSettings } from "../../lib/settings";
 import { AboutRows, UsersPage } from "./AdminPages";
-import { AccessPage, BlocklistPage, CachePage, DataPage, RankingPage, ResultsPage, SynonymsPage } from "./ServicePages";
+import { AccessPage, BlocklistPage, CachePage, DataPage, NodesSettingsPage, RankingPage, ResultsPage, SynonymsPage } from "./ServicePages";
 
 export function useShortcuts(actions: { goTo: (n: number) => void; create?: () => void; refresh?: () => void }): AppShortcut[] {
   const { t } = useSettings();
   return [
-    { keys: ["1"], label: t("overview"), key: ["1", "2", "3", "4", "5", "6"], run: (k) => actions.goTo(Number(k)) },
+    { keys: ["1"], label: t("overview"), key: ["1", "2", "3", "4", "5", "6", "7"], run: (k) => actions.goTo(Number(k)) },
     { keys: ["2"], label: t("regions") },
     { keys: ["3"], label: t("playground") },
     { keys: ["4"], label: t("customPlaces") },
     { keys: ["5"], label: t("apiKeys") },
     { keys: ["6"], label: t("docs") },
+    { keys: ["7"], label: t("nodes") },
     { keys: ["N"], label: t("scNewKey"), key: "n", run: actions.create },
     { keys: ["R"], label: t("refresh"), key: "r", run: actions.refresh },
   ];
@@ -65,6 +67,7 @@ export function useSettingsPages({ me, server }: AppContextValue, shortcuts: App
         { id: "blocklist", label: t("blocklist"), icon: <EyeOff />, render: () => <BlocklistPage /> },
         { id: "cache", label: t("cache"), icon: <Clock />, render: () => <CachePage /> },
         { id: "data", label: t("data"), icon: <Database />, render: () => <DataPage /> },
+        { id: "nodes", label: t("nodes"), icon: <Share />, render: () => <NodesSettingsPage /> },
       ],
     },
     {

@@ -90,6 +90,7 @@ flowchart LR
 - **Search**: full-text vectors (names weighted above the address), prefix matching on the last word, two tiers (the ~1% most important places in their own index first, then the long tail capped at a few thousand candidates), a trigram fallback for typos, and ranking by importance, name match and distance (tunable in Settings → Ranking).
 - **Reverse**: nearest address (KNN), nearest street by its line, containing areas by their polygons (GiST).
 - **Custom places** live in a partition of their own (region `custom`, OSM type `X`), so they share the indexes and every query path; imports and removals only ever touch a region's own partitions.
+- **Spread across servers** (optional): one server, the core, takes the queries and asks the servers holding each region, its nodes: yours, or other people's who join with an invite code. Each node imports its regions itself; nothing is copied between servers. A region held twice is answered by the freshest copy, then the fastest; a node that fails is set aside and its query goes to the next one; a region with no holder left answers 503. Nodes talk to the core over TLS 1.3 with post-quantum algorithms only (ML-KEM-768, ML-DSA-65). Every node earns a trust score (availability, speed, answers passing checks, known places it's asked about); a community node with a low one gets a rounded location, can't serve large regions, and is suspended. Any server can also spread its reads over PostgreSQL read replicas (`DATABASE_READ_URLS`). See [docs/distributed.md](docs/distributed.md).
 - **Response cache**: identical requests within the TTL are answered from memory (an LRU, `X-Cache: HIT`/`MISS`), after the access checks; emptied whenever settings, custom places, the blocklist or the regions change.
 
 Benchmarks of the first prototype on Belgium (5.1 M places): [docs/spike.md](docs/spike.md). With parallel parsing, Belgium imports in about 2 minutes (2.6 GB with house numbers); autocomplete answers in 3–70 ms, reverse in 3–7 ms.
@@ -104,9 +105,9 @@ Benchmarks of the first prototype on Belgium (5.1 M places): [docs/spike.md](doc
 | `GET /v1/reverse?lat=&lon=` | What's at a point. Also `radius` (m), `limit`, `lang`, `layers`, `format` |
 | `GET /api?q=` | Photon-compatible search (GeoJSON) |
 | `GET /reverse?lat=&lon=` | Photon-compatible reverse (GeoJSON, `radius` in km) |
-| `GET /v1/status` | Regions served, whether a key is required (no key needed) |
+| `GET /v1/status` | Regions served (dump dates, how many servers hold each, whether one is someone else's), whether a key is required (no key needed) |
 
-Send a key in the `X-API-Key` header (or `?api_key=`). Errors: `400` bad parameters, `401` missing or invalid key, `403` key not allowed here, `429` too many requests. The dashboard's **API docs** page has every parameter, with examples.
+Send a key in the `X-API-Key` header (or `?api_key=`). Errors: `400` bad parameters, `401` missing or invalid key, `403` key not allowed here, `429` too many requests, `503` part of the data is unavailable right now (try again shortly). The `X-GeoPol-Data` header says which regions answered and their dump dates. The dashboard's **API docs** page has every parameter, with examples.
 
 
 ## 🛠️ • Tech Stack
@@ -159,6 +160,13 @@ Only what the server needs to start; everything else is set in the dashboard. Se
 | `DUMP_BASE_URL` | GraphHopper | Where the Photon dumps come from |
 | `IMPORT_WORKERS` | cores − 1, max 8 | Parsing threads during imports |
 | `DEV_LOGIN_USER` | (unset) | Local development sign-in; only on `http://localhost` |
+| `GEOPOL_ROLE` | `core` | `core` (the API and dashboard, and nodes if `FEDERATION_PORT` is set) or `node` |
+| `FEDERATION_PORT` | (unset) | The core: the port nodes connect to (pass TLS through, don't terminate it) |
+| `FEDERATION_ADDRESS` | public host:port | The core: the address written into invite codes |
+| `NODE_INVITE` | (unset) | A node: the invite code from the core's Nodes page (or `CORE_ADDRESS` + `CORE_FINGERPRINT`) |
+| `NODE_NAME`, `NODE_CONTACT` | (unset) | A node: how it shows on the core's Nodes page |
+| `DATABASE_READ_URLS` | (unset) | Streaming replicas of `DATABASE_URL`, comma-separated: geocoding reads take turns between them and the primary |
+| `REPLICA_MAX_LAG_S` | `30` | A replica further behind gets no queries until it catches up |
 
 
 ## 🔐 • Sign-in & Security
@@ -192,7 +200,7 @@ Only what the server needs to start; everything else is set in the dashboard. Se
 ```
 geo.bayfield.dev/
 ├── src/                     # the dashboard
-│   ├── components/          # OverviewPage, RegionsPage, PlaygroundPage, PlacesPage, KeysPage, DocsPage, MapCanvas, ActivityPanel, the shell, settings
+│   ├── components/          # OverviewPage, RegionsPage, PlaygroundPage, PlacesPage, KeysPage, NodesPage, DocsPage, MapCanvas, ActivityPanel, the shell, settings
 │   ├── lib/                 # api, countries (map shapes ↔ catalog), i18n, settings, router…
 │   ├── styles.css           # the shared shell stylesheet
 │   └── geopol.css           # this app's views
@@ -206,9 +214,16 @@ geo.bayfield.dev/
 │   │   ├── cache.ts         # the response cache
 │   │   ├── api.ts           # the dashboard's API
 │   │   ├── import/          # catalog, jobs, importer (run.ts, worker.ts), Photon dump format
+│   │   ├── routing.ts       # which regions a request needs, and which server answers each
+│   │   ├── replicas.ts      # spreading reads over read replicas
+│   │   ├── federation/      # the link between the core and its nodes, invites, the Nodes API
+│   │   ├── node/            # what a node does: its regions, imports, queries, probe samples
+│   │   ├── trust/           # nodes' trust score: counts, answer checks, probes
+│   │   ├── roles/           # starting as the core or as a node
 │   │   └── …                # index, config, db, auth, http, users, updates
 │   └── scripts/import.ts    # command-line import
 ├── docs/spike.md            # the prototype's benchmarks
+├── docs/distributed.md      # spreading regions across servers
 ├── Dockerfile
 └── docker-compose.yml
 ```
